@@ -431,6 +431,7 @@ var tests = new (string Name, Action Test)[]
     ("human-readable messages", HumanReadable),
     ("CSV serialization", CsvSerialization),
     ("every message type text and CSV", EveryMessageType),
+    ("CSV writes a malformed message as hex and continues", CsvMalformedMessage),
     ("identical payloads parse to equal records", RecordEquality),
     ("quaternion keeps W,X,Y,Z wire order", QuaternionOrder),
     ("decoder error sequence", DecoderErrorSequence),
@@ -1034,6 +1035,34 @@ void EveryMessageType()
         CsvMessageSerializer.Write(writer, [new SbgMessage(cls, id, payload)]);
         Equal(string.Join("|", expectedCsv), string.Join("|", CsvLines(writer.ToString())));
     }
+}
+void CsvMalformedMessage()
+{
+    var good = Payload(1400u, (ushort)1, 1.25f);
+    var truncated = Payload(77u, (ushort)1, 1, 2, 3); // an ImuShort cut off after DeltaVelocity[2]
+    var badPage = Payload((ushort)5, (ushort)2, (ushort)0); // page index >= page count
+    var csv = CsvLines(
+        CsvMessageSerializer.Serialize([
+            new SbgMessage(0, (byte)BinaryLog.OdometerVelocity, good),
+            new SbgMessage(0, (byte)BinaryLog.ImuShort, truncated),
+            new SbgMessage(0, (byte)BinaryLog.SessionInfo, badPage),
+            new SbgMessage(0, (byte)BinaryLog.OdometerVelocity, good),
+        ])
+    );
+    Equal(
+        string.Join(
+            "|",
+            "Timestamp,Message ID,Value,Unit",
+            "1400,OdometerVelocity (19),1,",
+            "1400,OdometerVelocity (19),1.25,m/s",
+            $",ImuShort (44),{Convert.ToHexString(truncated)},hex",
+            $",SessionInfo (55),{Convert.ToHexString(badPage)},hex",
+            "1400,OdometerVelocity (19),1,",
+            "1400,OdometerVelocity (19),1.25,m/s",
+            ""
+        ),
+        string.Join("|", csv)
+    );
 }
 static byte[] Frame(byte cls, byte id, byte[] payload) => SbgFrameCodec.Encode(cls, id, payload);
 static byte[] Corrupt(byte[] frame, int index)

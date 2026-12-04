@@ -100,7 +100,11 @@ public static class BinaryMessageTextSerializer
     }
 }
 
-/// <summary>Serializes incoming protocol messages as long-form, RFC 4180-compatible CSV.</summary>
+/// <summary>
+/// Serializes incoming protocol messages as long-form, RFC 4180-compatible CSV.
+/// A message whose payload cannot be parsed (truncated or invalid) is written as a single
+/// raw hex row with unit <c>hex</c>, like an unknown message, instead of aborting the export.
+/// </summary>
 public static class CsvMessageSerializer
 {
     public const string Header = "Timestamp,Message ID,Value,Unit";
@@ -138,11 +142,20 @@ public static class CsvMessageSerializer
 
     private static void WriteMessage(TextWriter writer, SbgMessage message)
     {
-        var parsed = BinaryLogParser.Parse(
-            message.MessageClass,
-            message.MessageId,
-            message.Payload.Span
-        );
+        object? parsed;
+        try
+        {
+            parsed = BinaryLogParser.Parse(
+                message.MessageClass,
+                message.MessageId,
+                message.Payload.Span
+            );
+        }
+        catch (Exception e) when (e is EndOfStreamException or InvalidDataException)
+        {
+            // Malformed payload: fall back to the raw hex row so one bad message cannot abort the export.
+            parsed = null;
+        }
         var sink = new CsvSink(
             writer,
             GetMessageId(message),
