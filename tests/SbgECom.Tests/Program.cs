@@ -1,9 +1,12 @@
 using System.Buffers.Binary;
 using System.Diagnostics;
+using System.Globalization;
+using System.Numerics;
 using SbgECom.BinaryMessages;
 using SbgECom.Protocol;
 
 var oracle = args.SingleOrDefault() ?? throw new ArgumentException("Path to C oracle is required.");
+var oraclePath = oracle;
 var capture = Environment.GetEnvironmentVariable("SBG_CAPTURE") == "1";
 
 // BEGIN MESSAGES
@@ -382,6 +385,7 @@ var tests = new (string Name, Action Test)[]
     ("C CRC parity", CrcParity),
     ("C frame parity", FrameParity),
     ("C IMU parser parity", ImuParity),
+    ("C parser parity for every parsed log type", LogParity),
     ("fragmented stream", FragmentedStream),
     ("noise and CRC recovery", Recovery),
     ("extended payload", ExtendedPayload),
@@ -449,6 +453,206 @@ void ImuParity()
         $"{log.TimeStamp},{log.Status},{log.Accelerometers.X:G9},{log.Temperature:G9},{log.DeltaAngle.Z:G9}";
     Equal(C(oracle, "imu", Hex(p)), actual);
 }
+void LogParity()
+{
+    // (name, oracle mode, message ids, payload sizes). Sizes follow the upstream ReadFromStream
+    // functions, including each optional trailing field present and absent.
+    var fixedCases = new (string Name, string Mode, BinaryLog[] Ids, int[] Sizes)[]
+    {
+        ("Status", "status", [BinaryLog.Status], [27, 26, 22]),
+        ("Imu", "imufull", [BinaryLog.ImuData], [58]),
+        ("ImuShort", "imushort", [BinaryLog.ImuShort], [32]),
+        ("Euler", "euler", [BinaryLog.EkfEuler], [40, 36, 32]),
+        ("Quaternion", "quat", [BinaryLog.EkfQuaternion], [44, 40, 36]),
+        ("Nav", "nav", [BinaryLog.EkfNavigation], [72]),
+        ("VelocityBody", "velbody", [BinaryLog.EkfVelocityBody], [32]),
+        (
+            "RotAccel",
+            "rotaccel",
+            [BinaryLog.EkfRotationAccelerationBody, BinaryLog.EkfRotationAccelerationNed],
+            [32]
+        ),
+        ("Velocity1", "velocity", [BinaryLog.Velocity1], [30]),
+        ("Depth", "depth", [BinaryLog.Depth], [14]),
+        ("Dvl", "dvl", [BinaryLog.DvlBottomTrack, BinaryLog.DvlWaterTrack], [30]),
+        (
+            "Event",
+            "event",
+            [
+                BinaryLog.EventA,
+                BinaryLog.EventB,
+                BinaryLog.EventC,
+                BinaryLog.EventD,
+                BinaryLog.EventE,
+                BinaryLog.EventOutA,
+                BinaryLog.EventOutB,
+            ],
+            [14]
+        ),
+        ("Mag", "mag", [BinaryLog.Mag], [30]),
+        ("Odometer", "odometer", [BinaryLog.OdometerVelocity], [10]),
+    };
+    var failures = new Dictionary<string, string>(); // first failure per case
+    void Check(string label, string mode, BinaryLog id, byte[] payload)
+    {
+        var (exit, expected) = Oracle(mode, payload);
+        string actual;
+        try
+        {
+            actual = Fields(BinaryLogParser.Parse(0, (byte)id, payload));
+        }
+        catch (Exception e) when (e is EndOfStreamException or InvalidDataException)
+        {
+            if (exit != 0)
+                return;
+            failures.TryAdd(label, $"C# threw {e.GetType().Name}, oracle: {expected}");
+            return;
+        }
+        if (exit != 0)
+            failures.TryAdd(label, $"oracle rejected the payload but C# returned: {actual}");
+        else if (NormalizeOracle(expected) != actual)
+            failures.TryAdd(label, $"oracle {NormalizeOracle(expected)} != C# {actual}");
+    }
+    foreach (var (name, mode, ids, sizes) in fixedCases)
+    foreach (var id in ids)
+    {
+        foreach (var size in sizes)
+        foreach (var payload in RandomPayloads(size, name.Length * 31 + size))
+            Check($"{name} {id} size {size}", mode, id, payload.Bytes);
+        // One byte short of the smallest valid layout is rejected by both.
+        Check($"{name} {id} truncated", mode, id, RandomBytes(new Random(3), sizes.Min() - 1));
+    }
+    var random = new Random(0xd1a6);
+    for (var trial = 0; trial < 24; trial++)
+    {
+        var text = new byte[random.Next(0, 40)];
+        for (var i = 0; i < text.Length; i++)
+            text[i] = (byte)random.Next(0x20, 0x7f);
+        // trial 0..7 plain, 8..15 trailing NULs, 16..23 an embedded NUL then more text
+        if (trial >= 8 && trial < 16)
+            text = [.. text, 0, 0];
+        else if (trial >= 16 && text.Length > 1)
+            text[random.Next(text.Length)] = 0;
+        var header = new byte[6];
+        random.NextBytes(header);
+        Check($"Diagnostic trial {trial}", "diag", BinaryLog.Diagnostic, [.. header, .. text]);
+    }
+    Check(
+        "Diagnostic embedded NUL",
+        "diag",
+        BinaryLog.Diagnostic,
+        [1, 0, 0, 0, 2, 3, .. "ab\0cd"u8]
+    );
+    Check("Diagnostic empty message", "diag", BinaryLog.Diagnostic, [1, 0, 0, 0, 2, 3]);
+    foreach (
+        var (mode, id, maxSize) in new[]
+        {
+            ("session", BinaryLog.SessionInfo, 256),
+            ("vibfft", BinaryLog.VibrationFft, 64),
+        }
+    )
+        for (var trial = 0; trial < 12; trial++)
+        {
+            var count = random.Next(1, 10);
+            var index = trial == 11 ? count : random.Next(count); // last trial: index out of range
+            var size = random.Next(0, maxSize + 1);
+            var data = RandomBytes(random, size);
+            byte[] page =
+            [
+                .. BitConverter.GetBytes((ushort)index),
+                .. BitConverter.GetBytes((ushort)count),
+                .. BitConverter.GetBytes((ushort)size),
+                .. data,
+            ];
+            Check($"{id} trial {trial}", mode, id, page);
+        }
+    if (failures.Count > 0)
+        throw new Exception(
+            $"{failures.Count} parity failures{Environment.NewLine}"
+                + string.Join(Environment.NewLine, failures.Select(f => $"{f.Key}: {f.Value}"))
+        );
+}
+IEnumerable<(string Label, byte[] Bytes)> RandomPayloads(int size, int salt)
+{
+    var special = new uint[]
+    {
+        0x80000000,
+        0x7fc00000,
+        0xffc00000,
+        0x7f800000,
+        0xff800000,
+        0x00000001,
+        BitConverter.SingleToUInt32Bits(1.5f),
+    };
+    for (var seed = 1; seed <= 9; seed++)
+    {
+        var random = new Random(unchecked(seed * 7919 + salt));
+        var bytes = RandomBytes(random, size);
+        // seeds 7..9 overwrite a few words with -0, NaN, infinity and denormals
+        if (seed >= 7)
+            for (var i = 0; i < 6; i++)
+                BinaryPrimitives.WriteUInt32LittleEndian(
+                    bytes.AsSpan(random.Next(0, size - 3)),
+                    special[random.Next(special.Length)]
+                );
+        yield return ($"seed {seed}", bytes);
+    }
+}
+(int Exit, string Output) Oracle(string mode, byte[] payload)
+{
+    var info = new ProcessStartInfo(oraclePath)
+    {
+        RedirectStandardOutput = true,
+        RedirectStandardError = true,
+        UseShellExecute = false,
+    };
+    info.ArgumentList.Add(mode);
+    info.ArgumentList.Add(Hex(payload));
+    var p = Process.Start(info)!;
+    var output = p.StandardOutput.ReadToEnd().TrimEnd('\n');
+    p.StandardError.ReadToEnd();
+    p.WaitForExit();
+    return (p.ExitCode, output);
+}
+
+// C prints nan, -nan, inf and -inf; .NET prints NaN, Infinity and -Infinity.
+static string NormalizeOracle(string line) =>
+    string.Join(
+        ',',
+        line.Split(',')
+            .Select(token =>
+                token.TrimStart('-') switch
+                {
+                    "nan" => "NaN",
+                    "inf" => token[0] == '-' ? "-Infinity" : "Infinity",
+                    _ => token,
+                }
+            )
+    );
+
+/// <summary>Flattens a parsed record into comma-separated fields in declaration order.</summary>
+static string Fields(object parsed) =>
+    string.Join(',', parsed.GetType().GetProperties().SelectMany(p => Flatten(p.GetValue(parsed))));
+static string[] Flatten(object? value) =>
+    value switch
+    {
+        float f => [F(f)],
+        double d => [D(d)],
+        Vector3 v => [F(v.X), F(v.Y), F(v.Z)],
+        Quaternion q => [F(q.W), F(q.X), F(q.Y), F(q.Z)],
+        Int32Vector3 v => [$"{v.X}", $"{v.Y}", $"{v.Z}"],
+        GeoPosition g => [D(g.Latitude), D(g.Longitude), D(g.Altitude)],
+        byte[] b => [Hex(b)],
+        _ => [Convert.ToString(value, CultureInfo.InvariantCulture)!],
+    };
+static string D(double d) => d.ToString("G17", CultureInfo.InvariantCulture).Replace('E', 'e');
+static byte[] RandomBytes(Random random, int count)
+{
+    var bytes = new byte[count];
+    random.NextBytes(bytes);
+    return bytes;
+}
+static string F(float f) => f.ToString("G9", CultureInfo.InvariantCulture).Replace('E', 'e');
 void FragmentedStream()
 {
     var frame = SbgFrameCodec.Encode(0, 6, [1, 2, 3]);
