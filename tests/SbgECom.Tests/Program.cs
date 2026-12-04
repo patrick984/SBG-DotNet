@@ -591,11 +591,17 @@ void LogParity()
             ("vibfft", BinaryLog.VibrationFft, 64),
         }
     )
-        for (var trial = 0; trial < 12; trial++)
+        for (var trial = 0; trial < 14; trial++)
         {
             var count = random.Next(1, 10);
-            var index = trial == 11 ? count : random.Next(count); // last trial: index out of range
-            var size = random.Next(0, maxSize + 1);
+            var index = trial == 11 ? count : random.Next(count); // trial 11: index out of range
+            // trial 12: exactly the upstream buffer size; trial 13: one byte over, which upstream rejects
+            var size = trial switch
+            {
+                12 => maxSize,
+                13 => maxSize + 1,
+                _ => random.Next(0, maxSize + 1),
+            };
             var data = RandomBytes(random, size);
             byte[] page =
             [
