@@ -1,4 +1,6 @@
+using System.Buffers;
 using System.Globalization;
+using System.Text;
 using SbgECom.Protocol;
 
 namespace SbgECom.BinaryMessages;
@@ -6,13 +8,94 @@ namespace SbgECom.BinaryMessages;
 /// <summary>Creates compact, culture-independent text for parsed binary messages.</summary>
 public static class BinaryMessageTextSerializer
 {
+    [ThreadStatic]
+    private static StringBuilder? _cached;
+
     public static string Serialize(IBinaryMessage message)
     {
         ArgumentNullException.ThrowIfNull(message);
-        var values = MessageValueExtractor
-            .Extract(message)
-            .Select(field => $"{field.Name}={field.DisplayValue}");
-        return $"{MessageValueExtractor.NameOf(message)} {{ {string.Join(", ", values)} }}";
+        var builder = _cached ?? new StringBuilder(256);
+        _cached = null;
+        builder.Clear().Append(MessageFields.NameOf(message)).Append(" { ");
+        var sink = new TextSink(builder);
+        MessageFields.Visit(message, ref sink);
+        var text = builder.Append(" }").ToString();
+        if (builder.Capacity <= 4096)
+            _cached = builder;
+        return text;
+    }
+
+    private struct TextSink(StringBuilder builder) : IFieldSink
+    {
+        private bool _first = true;
+
+        private void Begin(string name, int index)
+        {
+            if (!_first)
+                builder.Append(", ");
+            _first = false;
+            builder.Append(name);
+            if (index >= 0)
+                builder.Append('[').Append(index).Append(']');
+            builder.Append('=');
+        }
+
+        private void Number<T>(string name, int index, T value, string? format)
+            where T : ISpanFormattable
+        {
+            Begin(name, index);
+            Span<char> buffer = stackalloc char[MessageFields.NumberBufferSize];
+            value.TryFormat(buffer, out var written, format, CultureInfo.InvariantCulture);
+            builder.Append(buffer[..written]);
+        }
+
+        public void Scalar(string name, int index, byte value, string unit) =>
+            Number(name, index, value, null);
+
+        public void Scalar(string name, int index, ushort value, string unit) =>
+            Number(name, index, value, null);
+
+        public void Scalar(string name, int index, short value, string unit) =>
+            Number(name, index, value, null);
+
+        public void Scalar(string name, int index, uint value, string unit) =>
+            Number(name, index, value, null);
+
+        public void Scalar(string name, int index, int value, string unit) =>
+            Number(name, index, value, null);
+
+        public void Scalar(string name, int index, float value, string unit) =>
+            Number(name, index, value, "G9");
+
+        public void Scalar(string name, int index, double value, string unit) =>
+            Number(name, index, value, "G17");
+
+        public void Scalar(string name, int index, string value, string unit)
+        {
+            Begin(name, index);
+            builder.Append(value);
+        }
+
+        public void Status(string name, ulong value)
+        {
+            Begin(name, MessageFields.NoIndex);
+            Span<char> buffer = stackalloc char[MessageFields.NumberBufferSize];
+            value.TryFormat(buffer, out var written, "X", CultureInfo.InvariantCulture);
+            builder.Append("0x").Append(buffer[..written]);
+        }
+
+        public void Bytes(string name, ReadOnlySpan<byte> value)
+        {
+            Begin(name, MessageFields.NoIndex);
+            Span<char> buffer = stackalloc char[MessageFields.HexChunkBytes * 2];
+            while (!value.IsEmpty)
+            {
+                var chunk = value[..Math.Min(value.Length, MessageFields.HexChunkBytes)];
+                Convert.TryToHexString(chunk, buffer, out var written);
+                builder.Append(buffer[..written]);
+                value = value[chunk.Length..];
+            }
+        }
     }
 }
 
@@ -20,6 +103,9 @@ public static class BinaryMessageTextSerializer
 public static class CsvMessageSerializer
 {
     public const string Header = "Timestamp,Message ID,Value,Unit";
+
+    private static readonly SearchValues<char> NeedsQuoting = SearchValues.Create(",\"\r\n");
+    private static readonly string?[]?[] MessageIds = new string?[]?[256];
 
     public static string Serialize(IEnumerable<SbgMessage> messages, bool includeHeader = true)
     {
@@ -56,206 +142,290 @@ public static class CsvMessageSerializer
             message.MessageId,
             message.Payload.Span
         );
-        var timestamp = parsed is IBinaryLog log
-            ? log.TimeStamp.ToString(CultureInfo.InvariantCulture)
-            : string.Empty;
-        var messageId = GetMessageId(message);
+        var sink = new CsvSink(
+            writer,
+            GetMessageId(message),
+            parsed is IBinaryLog log ? log.TimeStamp : null
+        );
 
         if (parsed is IBinaryMessage binaryMessage)
         {
-            foreach (var field in MessageValueExtractor.Extract(binaryMessage))
-            {
-                if (field.Name == nameof(IBinaryLog.TimeStamp))
-                {
-                    continue;
-                }
-
-                WriteRow(writer, timestamp, messageId, field.CsvValue, field.Unit);
-            }
+            MessageFields.Visit(binaryMessage, ref sink);
         }
         else
         {
-            WriteRow(
-                writer,
-                timestamp,
-                messageId,
-                Convert.ToHexString(message.Payload.Span),
-                "hex"
-            );
+            sink.Bytes("Data", message.Payload.Span);
         }
     }
 
     private static string GetMessageId(SbgMessage message)
     {
+        var perClass = MessageIds[message.MessageClass] ??= new string?[256];
+        return perClass[message.MessageId] ??= CreateMessageId(
+            message.MessageClass,
+            message.MessageId
+        );
+    }
+
+    private static string CreateMessageId(byte messageClass, byte messageId)
+    {
         if (
-            message.MessageClass is (byte)MessageClass.LogECom0 or (byte)MessageClass.LogECom1
-            && Enum.IsDefined(typeof(BinaryLog), message.MessageId)
+            messageClass is (byte)MessageClass.LogECom0 or (byte)MessageClass.LogECom1
+            && Enum.IsDefined((BinaryLog)messageId)
         )
         {
-            return $"{(BinaryLog)message.MessageId} ({message.MessageId})";
+            return $"{(BinaryLog)messageId} ({messageId})";
         }
 
-        return $"0x{message.MessageClass:X2}:0x{message.MessageId:X2}";
+        return $"0x{messageClass:X2}:0x{messageId:X2}";
     }
 
-    private static void WriteRow(
-        TextWriter writer,
-        string timestamp,
-        string messageId,
-        string value,
-        string unit
-    )
+    private static void WriteEscaped(TextWriter writer, ReadOnlySpan<char> value)
     {
-        writer.Write(Escape(timestamp));
-        writer.Write(',');
-        writer.Write(Escape(messageId));
-        writer.Write(',');
-        writer.Write(Escape(value));
-        writer.Write(',');
-        writer.WriteLine(Escape(unit));
-    }
-
-    private static string Escape(string value)
-    {
-        if (value.IndexOfAny([',', '"', '\r', '\n']) < 0)
+        if (value.IndexOfAny(NeedsQuoting) < 0)
         {
-            return value;
+            writer.Write(value);
+            return;
         }
 
-        return $"\"{value.Replace("\"", "\"\"")}\"";
+        writer.Write('"');
+        int quote;
+        while ((quote = value.IndexOf('"')) >= 0)
+        {
+            writer.Write(value[..(quote + 1)]);
+            writer.Write('"');
+            value = value[(quote + 1)..];
+        }
+        writer.Write(value);
+        writer.Write('"');
+    }
+
+    private readonly struct CsvSink(TextWriter writer, string messageId, uint? timeStamp)
+        : IFieldSink
+    {
+        private void RowStart()
+        {
+            if (timeStamp is { } time)
+            {
+                Span<char> buffer = stackalloc char[MessageFields.NumberBufferSize];
+                time.TryFormat(buffer, out var written, default, CultureInfo.InvariantCulture);
+                writer.Write(buffer[..written]);
+            }
+            writer.Write(',');
+            WriteEscaped(writer, messageId);
+            writer.Write(',');
+        }
+
+        private void RowEnd(string unit)
+        {
+            writer.Write(',');
+            WriteEscaped(writer, unit);
+            writer.WriteLine();
+        }
+
+        private void Row(ReadOnlySpan<char> value, string unit)
+        {
+            RowStart();
+            WriteEscaped(writer, value);
+            RowEnd(unit);
+        }
+
+        private void Number<T>(T value, string? format, string unit)
+            where T : ISpanFormattable
+        {
+            Span<char> buffer = stackalloc char[MessageFields.NumberBufferSize];
+            value.TryFormat(buffer, out var written, format, CultureInfo.InvariantCulture);
+            Row(buffer[..written], unit);
+        }
+
+        public void Scalar(string name, int index, byte value, string unit) =>
+            Number(value, null, unit);
+
+        public void Scalar(string name, int index, ushort value, string unit) =>
+            Number(value, null, unit);
+
+        public void Scalar(string name, int index, short value, string unit) =>
+            Number(value, null, unit);
+
+        public void Scalar(string name, int index, uint value, string unit)
+        {
+            if (index == MessageFields.NoIndex && name == nameof(IBinaryLog.TimeStamp))
+                return;
+            Number(value, null, unit);
+        }
+
+        public void Scalar(string name, int index, int value, string unit) =>
+            Number(value, null, unit);
+
+        public void Scalar(string name, int index, float value, string unit) =>
+            Number(value, "G9", unit);
+
+        public void Scalar(string name, int index, double value, string unit) =>
+            Number(value, "G17", unit);
+
+        public void Scalar(string name, int index, string value, string unit) => Row(value, unit);
+
+        public void Status(string name, ulong value) => Number(value, null, "");
+
+        public void Bytes(string name, ReadOnlySpan<byte> value)
+        {
+            RowStart();
+            Span<char> buffer = stackalloc char[MessageFields.HexChunkBytes * 2];
+            while (!value.IsEmpty)
+            {
+                var chunk = value[..Math.Min(value.Length, MessageFields.HexChunkBytes)];
+                Convert.TryToHexString(chunk, buffer, out var written);
+                writer.Write(buffer[..written]);
+                value = value[chunk.Length..];
+            }
+            RowEnd("hex");
+        }
     }
 }
 
-internal static class MessageValueExtractor
+/// <summary>Receives each field of a message in declaration order. Vector elements carry an index.</summary>
+internal interface IFieldSink
 {
-    internal readonly record struct Field(
-        string Name,
-        string DisplayValue,
-        string CsvValue,
-        string Unit
-    );
+    void Scalar(string name, int index, byte value, string unit);
+    void Scalar(string name, int index, ushort value, string unit);
+    void Scalar(string name, int index, short value, string unit);
+    void Scalar(string name, int index, uint value, string unit);
+    void Scalar(string name, int index, int value, string unit);
+    void Scalar(string name, int index, float value, string unit);
+    void Scalar(string name, int index, double value, string unit);
+    void Scalar(string name, int index, string value, string unit);
 
-    public static IEnumerable<Field> Extract(IBinaryMessage message)
+    /// <summary>A bit field: hexadecimal in text output, decimal in CSV.</summary>
+    void Status(string name, ulong value);
+    void Bytes(string name, ReadOnlySpan<byte> value);
+}
+
+/// <summary>The one place that lists the fields of every message type.</summary>
+internal static class MessageFields
+{
+    public const int NoIndex = -1;
+    public const int NumberBufferSize = 40;
+    public const int HexChunkBytes = 64;
+
+    public static void Visit<TSink>(IBinaryMessage message, ref TSink sink)
+        where TSink : struct, IFieldSink
     {
-        return message switch
+        switch (message)
         {
-            StatusLog value =>
-            [
-                Scalar("TimeStamp", value.TimeStamp, "µs"),
-                Status("GeneralStatus", value.GeneralStatus),
-                Status("CommunicationStatus2", value.CommunicationStatus2),
-                Status("CommunicationStatus", value.CommunicationStatus),
-                Status("AidingStatus", value.AidingStatus),
-                Scalar("Reserved2", value.Reserved2),
-                Scalar("Reserved3", value.Reserved3),
-                Scalar("Uptime", value.Uptime, "s"),
-                Scalar("CpuUsage", value.CpuUsage, "%"),
-            ],
-            ImuLog value => Concat(
-                [Scalar("TimeStamp", value.TimeStamp, "µs"), Status("Status", value.Status)],
-                Vector("Accelerometers", value.Accelerometers, "m/s²"),
-                Vector("Gyroscopes", value.Gyroscopes, "rad/s"),
-                [Scalar("Temperature", value.Temperature, "°C")],
-                Vector("DeltaVelocity", value.DeltaVelocity, "m/s"),
-                Vector("DeltaAngle", value.DeltaAngle, "rad")
-            ),
-            ImuShortLog value => Concat(
-                [
-                    Scalar("TimeStamp", value.TimeStamp, "µs"),
-                    Status("Status", value.Status),
-                    Scalar("Temperature", value.Temperature, "°C"),
-                ],
-                Vector("DeltaVelocity", value.DeltaVelocity, "LSB"),
-                Vector("DeltaAngle", value.DeltaAngle, "LSB")
-            ),
-            EkfEulerLog value => Concat(
-                [Scalar("TimeStamp", value.TimeStamp, "µs")],
-                Vector("Euler", value.Euler, "rad"),
-                Vector("EulerStdDev", value.EulerStdDev, "rad"),
-                [
-                    Status("Status", value.Status),
-                    Scalar("MagneticDeclination", value.MagneticDeclination, "rad"),
-                    Scalar("MagneticInclination", value.MagneticInclination, "rad"),
-                ]
-            ),
-            EkfQuaternionLog value => Concat(
-                [Scalar("TimeStamp", value.TimeStamp, "µs")],
-                Vector("Quaternion", value.Quaternion),
-                Vector("EulerStdDev", value.EulerStdDev, "rad"),
-                [
-                    Status("Status", value.Status),
-                    Scalar("MagneticDeclination", value.MagneticDeclination, "rad"),
-                    Scalar("MagneticInclination", value.MagneticInclination, "rad"),
-                ]
-            ),
-            EkfNavigationLog value => Concat(
-                [Scalar("TimeStamp", value.TimeStamp, "µs")],
-                Vector("Velocity", value.Velocity, "m/s"),
-                Vector("VelocityStdDev", value.VelocityStdDev, "m/s"),
-                Position(value.Position),
-                [Scalar("Undulation", value.Undulation, "m")],
-                Vector("PositionStdDev", value.PositionStdDev, "m"),
-                [Status("Status", value.Status)]
-            ),
-            VectorAccuracyLog value => Concat(
-                [Scalar("TimeStamp", value.TimeStamp, "µs"), Status("Status", value.Status)],
-                Vector("Vector", value.Vector, "m/s"),
-                Vector("StandardDeviation", value.StandardDeviation, "m/s")
-            ),
-            AidingVectorLog value => Concat(
-                [Scalar("TimeStamp", value.TimeStamp, "µs"), Status("Status", value.Status)],
-                Vector("Vector", value.Vector, "m/s"),
-                Vector("StandardDeviation", value.StandardDeviation, "m/s")
-            ),
-            DepthLog value =>
-            [
-                Scalar("TimeStamp", value.TimeStamp, "µs"),
-                Status("Status", value.Status),
-                Scalar("Pressure", value.Pressure, "Pa"),
-                Scalar("Depth", value.Depth, "m"),
-            ],
-            DvlLog value => Concat(
-                [Scalar("TimeStamp", value.TimeStamp, "µs"), Status("Status", value.Status)],
-                Vector("Velocity", value.Velocity, "m/s"),
-                Vector("VelocityQuality", value.VelocityQuality, "m/s")
-            ),
-            EventLog value =>
-            [
-                Scalar("TimeStamp", value.TimeStamp, "µs"),
-                Status("Status", value.Status),
-                Scalar("TimeOffset0", value.TimeOffset0, "µs"),
-                Scalar("TimeOffset1", value.TimeOffset1, "µs"),
-                Scalar("TimeOffset2", value.TimeOffset2, "µs"),
-                Scalar("TimeOffset3", value.TimeOffset3, "µs"),
-            ],
-            MagLog value => Concat(
-                [Scalar("TimeStamp", value.TimeStamp, "µs"), Status("Status", value.Status)],
-                Vector("Magnetometers", value.Magnetometers, "LSB"),
-                Vector("Accelerometers", value.Accelerometers, "LSB"),
-                [Scalar("Rejection", value.Rejection)]
-            ),
-            OdometerLog value =>
-            [
-                Scalar("TimeStamp", value.TimeStamp, "µs"),
-                Status("Status", value.Status),
-                Scalar("Velocity", value.Velocity, "m/s"),
-            ],
-            RawDataLog value => [Bytes("Data", value.Data)],
-            DiagnosticLog value =>
-            [
-                Scalar("TimeStamp", value.TimeStamp, "µs"),
-                Scalar("Type", value.Type),
-                Scalar("ErrorCode", value.ErrorCode),
-                Scalar("Message", value.Message),
-            ],
-            SessionInfoLog value =>
-            [
-                Scalar("PageIndex", value.PageIndex),
-                Scalar("PageCount", value.PageCount),
-                Bytes("Data", value.Data),
-            ],
-            _ => throw new ArgumentException("Unsupported binary message type.", nameof(message)),
-        };
+            case StatusLog value:
+                sink.Scalar("TimeStamp", NoIndex, value.TimeStamp, "µs");
+                sink.Status("GeneralStatus", value.GeneralStatus);
+                sink.Status("CommunicationStatus2", value.CommunicationStatus2);
+                sink.Status("CommunicationStatus", value.CommunicationStatus);
+                sink.Status("AidingStatus", value.AidingStatus);
+                sink.Scalar("Reserved2", NoIndex, value.Reserved2, "");
+                sink.Scalar("Reserved3", NoIndex, value.Reserved3, "");
+                sink.Scalar("Uptime", NoIndex, value.Uptime, "s");
+                sink.Scalar("CpuUsage", NoIndex, value.CpuUsage, "%");
+                break;
+            case ImuLog value:
+                sink.Scalar("TimeStamp", NoIndex, value.TimeStamp, "µs");
+                sink.Status("Status", value.Status);
+                Vector(ref sink, "Accelerometers", value.Accelerometers, "m/s²");
+                Vector(ref sink, "Gyroscopes", value.Gyroscopes, "rad/s");
+                sink.Scalar("Temperature", NoIndex, value.Temperature, "°C");
+                Vector(ref sink, "DeltaVelocity", value.DeltaVelocity, "m/s");
+                Vector(ref sink, "DeltaAngle", value.DeltaAngle, "rad");
+                break;
+            case ImuShortLog value:
+                sink.Scalar("TimeStamp", NoIndex, value.TimeStamp, "µs");
+                sink.Status("Status", value.Status);
+                sink.Scalar("Temperature", NoIndex, value.Temperature, "°C");
+                Vector(ref sink, "DeltaVelocity", value.DeltaVelocity, "LSB");
+                Vector(ref sink, "DeltaAngle", value.DeltaAngle, "LSB");
+                break;
+            case EkfEulerLog value:
+                sink.Scalar("TimeStamp", NoIndex, value.TimeStamp, "µs");
+                Vector(ref sink, "Euler", value.Euler, "rad");
+                Vector(ref sink, "EulerStdDev", value.EulerStdDev, "rad");
+                sink.Status("Status", value.Status);
+                sink.Scalar("MagneticDeclination", NoIndex, value.MagneticDeclination, "rad");
+                sink.Scalar("MagneticInclination", NoIndex, value.MagneticInclination, "rad");
+                break;
+            case EkfQuaternionLog value:
+                sink.Scalar("TimeStamp", NoIndex, value.TimeStamp, "µs");
+                Vector(ref sink, "Quaternion", value.Quaternion);
+                Vector(ref sink, "EulerStdDev", value.EulerStdDev, "rad");
+                sink.Status("Status", value.Status);
+                sink.Scalar("MagneticDeclination", NoIndex, value.MagneticDeclination, "rad");
+                sink.Scalar("MagneticInclination", NoIndex, value.MagneticInclination, "rad");
+                break;
+            case EkfNavigationLog value:
+                sink.Scalar("TimeStamp", NoIndex, value.TimeStamp, "µs");
+                Vector(ref sink, "Velocity", value.Velocity, "m/s");
+                Vector(ref sink, "VelocityStdDev", value.VelocityStdDev, "m/s");
+                for (var index = 0; index < value.Position.Length; index++)
+                    sink.Scalar("Position", index, value.Position[index], index < 2 ? "deg" : "m");
+                sink.Scalar("Undulation", NoIndex, value.Undulation, "m");
+                Vector(ref sink, "PositionStdDev", value.PositionStdDev, "m");
+                sink.Status("Status", value.Status);
+                break;
+            case VectorAccuracyLog value:
+                sink.Scalar("TimeStamp", NoIndex, value.TimeStamp, "µs");
+                sink.Status("Status", value.Status);
+                Vector(ref sink, "Vector", value.Vector, "m/s");
+                Vector(ref sink, "StandardDeviation", value.StandardDeviation, "m/s");
+                break;
+            case AidingVectorLog value:
+                sink.Scalar("TimeStamp", NoIndex, value.TimeStamp, "µs");
+                sink.Status("Status", value.Status);
+                Vector(ref sink, "Vector", value.Vector, "m/s");
+                Vector(ref sink, "StandardDeviation", value.StandardDeviation, "m/s");
+                break;
+            case DepthLog value:
+                sink.Scalar("TimeStamp", NoIndex, value.TimeStamp, "µs");
+                sink.Status("Status", value.Status);
+                sink.Scalar("Pressure", NoIndex, value.Pressure, "Pa");
+                sink.Scalar("Depth", NoIndex, value.Depth, "m");
+                break;
+            case DvlLog value:
+                sink.Scalar("TimeStamp", NoIndex, value.TimeStamp, "µs");
+                sink.Status("Status", value.Status);
+                Vector(ref sink, "Velocity", value.Velocity, "m/s");
+                Vector(ref sink, "VelocityQuality", value.VelocityQuality, "m/s");
+                break;
+            case EventLog value:
+                sink.Scalar("TimeStamp", NoIndex, value.TimeStamp, "µs");
+                sink.Status("Status", value.Status);
+                sink.Scalar("TimeOffset0", NoIndex, value.TimeOffset0, "µs");
+                sink.Scalar("TimeOffset1", NoIndex, value.TimeOffset1, "µs");
+                sink.Scalar("TimeOffset2", NoIndex, value.TimeOffset2, "µs");
+                sink.Scalar("TimeOffset3", NoIndex, value.TimeOffset3, "µs");
+                break;
+            case MagLog value:
+                sink.Scalar("TimeStamp", NoIndex, value.TimeStamp, "µs");
+                sink.Status("Status", value.Status);
+                Vector(ref sink, "Magnetometers", value.Magnetometers, "LSB");
+                Vector(ref sink, "Accelerometers", value.Accelerometers, "LSB");
+                sink.Scalar("Rejection", NoIndex, value.Rejection, "");
+                break;
+            case OdometerLog value:
+                sink.Scalar("TimeStamp", NoIndex, value.TimeStamp, "µs");
+                sink.Status("Status", value.Status);
+                sink.Scalar("Velocity", NoIndex, value.Velocity, "m/s");
+                break;
+            case RawDataLog value:
+                sink.Bytes("Data", value.Data);
+                break;
+            case DiagnosticLog value:
+                sink.Scalar("TimeStamp", NoIndex, value.TimeStamp, "µs");
+                sink.Scalar("Type", NoIndex, value.Type, "");
+                sink.Scalar("ErrorCode", NoIndex, value.ErrorCode, "");
+                sink.Scalar("Message", NoIndex, value.Message, "");
+                break;
+            case SessionInfoLog value:
+                sink.Scalar("PageIndex", NoIndex, value.PageIndex, "");
+                sink.Scalar("PageCount", NoIndex, value.PageCount, "");
+                sink.Bytes("Data", value.Data);
+                break;
+            default:
+                throw new ArgumentException("Unsupported binary message type.", nameof(message));
+        }
     }
 
     public static string NameOf(IBinaryMessage message) =>
@@ -280,51 +450,24 @@ internal static class MessageValueExtractor
             _ => throw new ArgumentException("Unsupported binary message type.", nameof(message)),
         };
 
-    private static Field Scalar(string name, object? value, string unit = "") =>
-        new(name, Format(value, statusAsHex: false), Format(value, statusAsHex: false), unit);
-
-    private static Field Status(string name, object value) =>
-        new(name, Format(value, statusAsHex: true), Format(value, statusAsHex: false), "");
-
-    private static Field Bytes(string name, byte[] value)
-    {
-        var text = Convert.ToHexString(value);
-        return new(name, text, text, "hex");
-    }
-
-    private static IEnumerable<Field> Vector<T>(string name, T[] values, string unit = "")
+    private static void Vector<TSink>(ref TSink sink, string name, float[] values, string unit = "")
+        where TSink : struct, IFieldSink
     {
         for (var index = 0; index < values.Length; index++)
-            yield return Scalar($"{name}[{index}]", values[index], unit);
+            sink.Scalar(name, index, values[index], unit);
     }
 
-    private static IEnumerable<Field> Position(double[] values)
+    private static void Vector<TSink>(ref TSink sink, string name, int[] values, string unit)
+        where TSink : struct, IFieldSink
     {
         for (var index = 0; index < values.Length; index++)
-            yield return Scalar($"Position[{index}]", values[index], index < 2 ? "deg" : "m");
+            sink.Scalar(name, index, values[index], unit);
     }
 
-    private static IEnumerable<Field> Concat(params IEnumerable<Field>[] groups) =>
-        groups.SelectMany(group => group);
-
-    private static string Format(object? value, bool statusAsHex)
+    private static void Vector<TSink>(ref TSink sink, string name, short[] values, string unit)
+        where TSink : struct, IFieldSink
     {
-        if (value is null)
-        {
-            return string.Empty;
-        }
-
-        if (statusAsHex && value is IConvertible)
-        {
-            return $"0x{Convert.ToUInt64(value, CultureInfo.InvariantCulture):X}";
-        }
-
-        return value switch
-        {
-            float number => number.ToString("G9", CultureInfo.InvariantCulture),
-            double number => number.ToString("G17", CultureInfo.InvariantCulture),
-            IFormattable formattable => formattable.ToString(null, CultureInfo.InvariantCulture),
-            _ => value.ToString() ?? string.Empty,
-        };
+        for (var index = 0; index < values.Length; index++)
+            sink.Scalar(name, index, values[index], unit);
     }
 }
