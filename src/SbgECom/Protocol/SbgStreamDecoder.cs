@@ -100,6 +100,9 @@ public sealed class SbgStreamDecoder
             Fail(DecodeError.InvalidCrc, frame);
             return true;
         }
+        // Advance before any handler runs so a handler may call Append or Reset.
+        // The frame span stays valid: nothing below writes to the buffer before raising an event.
+        _start += frameSize;
         var messageClass = frame[3];
         if ((messageClass & 0x80) == 0)
             message = new(
@@ -109,11 +112,10 @@ public sealed class SbgStreamDecoder
             );
         else
             message = TakeExtended(frame, wirePayloadSize);
-        _start += frameSize;
         return true;
     }
 
-    /// <summary>Handles a CRC-valid extended frame. The caller advances past it.</summary>
+    /// <summary>Handles a CRC-valid extended frame the caller has already consumed.</summary>
     private SbgMessage? TakeExtended(ReadOnlySpan<byte> frame, int wirePayloadSize)
     {
         if (wirePayloadSize < 5)
@@ -174,11 +176,16 @@ public sealed class SbgStreamDecoder
         public ushort PageCount { get; } = pageCount;
         public ushort NextPage { get; private set; }
 
-        public bool Matches(byte messageClass1, byte messageId1, byte transferId1, ushort pages) =>
-            messageClass == messageClass1
-            && messageId == messageId1
-            && transferId == transferId1
-            && PageCount == pages;
+        public bool Matches(
+            byte frameClass,
+            byte frameId,
+            byte frameTransferId,
+            ushort framePages
+        ) =>
+            messageClass == frameClass
+            && messageId == frameId
+            && transferId == frameTransferId
+            && PageCount == framePages;
 
         // Grows by doubling. The page count is attacker-controlled, so it never sizes the array.
         public void Append(ReadOnlySpan<byte> page)

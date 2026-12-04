@@ -390,6 +390,7 @@ var tests = new (string Name, Action Test)[]
     ("every message type text and CSV", EveryMessageType),
     ("decoder error sequence", DecoderErrorSequence),
     ("extended reassembly across chunk boundaries", ExtendedChunking),
+    ("DecodeFailed handler may reset the decoder", HandlerReset),
 };
 var failed = 0;
 foreach (var (name, test) in tests)
@@ -875,6 +876,42 @@ void ExtendedChunking()
         Equal(Hex(payload), Hex(messages[1].Payload.Span));
     }
 }
+void HandlerReset()
+{
+    var good = Frame(0, 1, [1, 2, 3]);
+    var badCrc = Frame(0, 2, [4]);
+    badCrc[^3] ^= 0xff;
+    var cases = new[]
+    {
+        Join([badCrc, good]),
+        Join([ExtendedClass(Frame(0, 3, [0, 0])), good]), // shorter than its extended header
+        Join([ExtendedClass(Frame(0, 3, [0, 1, 0, 2, 0])), good]), // page 1 with no page 0
+    };
+    foreach (var stream in cases)
+    {
+        var d = new SbgStreamDecoder();
+        var failures = 0;
+        d.DecodeFailed += (_, _) =>
+        {
+            failures++;
+            d.Reset();
+        };
+        Equal(0, d.Append(stream).Count);
+        Equal(1, failures);
+        Equal(1, d.Append(good).Count);
+    }
+
+    static byte[] ExtendedClass(byte[] frame)
+    {
+        frame[3] |= 0x80;
+        BinaryPrimitives.WriteUInt16LittleEndian(
+            frame.AsSpan(frame.Length - 3),
+            Crc16.Compute(frame.AsSpan(2, frame.Length - 5))
+        );
+        return frame;
+    }
+}
+
 static string C(string exe, params string[] arguments)
 {
     var info = new ProcessStartInfo(exe)
