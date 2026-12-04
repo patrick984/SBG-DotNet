@@ -41,12 +41,16 @@ public sealed record ImuLog(
     Vector3 DeltaAngle
 ) : BinaryMessageModel, IBinaryLog;
 
+/// <summary>
+/// Compact IMU sample. The deltas and the temperature are raw integers as sent by the sensor.
+/// <paramref name="Temperature"/> is in units of 1/256 °C (256 LSB per °C).
+/// </summary>
 public sealed record ImuShortLog(
     uint TimeStamp,
     ushort Status,
-    float Temperature,
     Int32Vector3 DeltaVelocity,
-    Int32Vector3 DeltaAngle
+    Int32Vector3 DeltaAngle,
+    short Temperature
 ) : BinaryMessageModel, IBinaryLog;
 
 public sealed record EkfEulerLog(
@@ -84,6 +88,14 @@ public sealed record VectorAccuracyLog(
     Vector3 StandardDeviation
 ) : BinaryMessageModel, IBinaryLog;
 
+/// <summary>Body or NED angular rate in rad/s and acceleration in m/s² (message ids 52 and 53).</summary>
+public sealed record EkfRotationAccelerationLog(
+    uint TimeStamp,
+    uint Status,
+    Vector3 Rate,
+    Vector3 Acceleration
+) : BinaryMessageModel, IBinaryLog;
+
 public sealed record AidingVectorLog(
     uint TimeStamp,
     ushort Status,
@@ -111,12 +123,12 @@ public sealed record EventLog(
     ushort TimeOffset3
 ) : BinaryMessageModel, IBinaryLog;
 
+/// <summary>Magnetometers in arbitrary units and accelerometers in m/s².</summary>
 public sealed record MagLog(
     uint TimeStamp,
     ushort Status,
-    Int16Vector3 Magnetometers,
-    Int16Vector3 Accelerometers,
-    ushort Rejection
+    Vector3 Magnetometers,
+    Vector3 Accelerometers
 ) : BinaryMessageModel, IBinaryLog;
 
 public sealed record OdometerLog(uint TimeStamp, ushort Status, float Velocity)
@@ -151,9 +163,9 @@ public static class BinaryLogParser
             BinaryLog.EkfEuler => Euler(ref r),
             BinaryLog.EkfQuaternion => Quaternion(ref r),
             BinaryLog.EkfNavigation => Navigation(ref r),
-            BinaryLog.EkfVelocityBody
-            or BinaryLog.EkfRotationAccelerationBody
-            or BinaryLog.EkfRotationAccelerationNed => VectorAccuracy(ref r),
+            BinaryLog.EkfVelocityBody => VectorAccuracy(ref r),
+            BinaryLog.EkfRotationAccelerationBody or BinaryLog.EkfRotationAccelerationNed =>
+                new EkfRotationAccelerationLog(r.UInt32(), r.UInt32(), r.Vector3(), r.Vector3()),
             BinaryLog.Velocity1 => AidingVector(ref r),
             BinaryLog.Depth => new DepthLog(r.UInt32(), r.UInt16(), r.Float32(), r.Float32()),
             BinaryLog.DvlBottomTrack or BinaryLog.DvlWaterTrack => new DvlLog(
@@ -176,13 +188,7 @@ public static class BinaryLogParser
                 r.UInt16(),
                 r.UInt16()
             ),
-            BinaryLog.Mag => new MagLog(
-                r.UInt32(),
-                r.UInt16(),
-                r.Int16Vector3(),
-                r.Int16Vector3(),
-                r.UInt16()
-            ),
+            BinaryLog.Mag => new MagLog(r.UInt32(), r.UInt16(), r.Vector3(), r.Vector3()),
             BinaryLog.OdometerVelocity => new OdometerLog(r.UInt32(), r.UInt16(), r.Float32()),
             BinaryLog.Gnss1Raw or BinaryLog.Gnss2Raw or BinaryLog.RtcmRaw => new RawDataLog(
                 payload.ToArray()
@@ -223,20 +229,22 @@ public static class BinaryLogParser
         );
 
     private static ImuShortLog ImuShort(ref BinaryMessageReader r) =>
-        new(r.UInt32(), r.UInt16(), r.Float32(), r.Int32Vector3(), r.Int32Vector3());
+        new(r.UInt32(), r.UInt16(), r.Int32Vector3(), r.Int32Vector3(), r.Int16());
 
     private static EkfEulerLog Euler(ref BinaryMessageReader r)
     {
-        var result = new EkfEulerLog(
-            r.UInt32(),
-            r.Vector3(),
-            r.Vector3(),
-            r.UInt32(),
-            r.Remaining >= 4 ? r.Float32() : float.NaN,
-            r.Remaining >= 4 ? r.Float32() : float.NaN
-        );
-        return result;
+        var time = r.UInt32();
+        var euler = r.Vector3();
+        var std = r.Vector3();
+        var status = r.UInt32();
+        var (declination, inclination) = MagneticField(ref r);
+        return new(time, euler, std, status, declination, inclination);
     }
+
+    /// <summary>Like upstream, reads declination and inclination only as a pair: both when 8 bytes remain, otherwise NaN for both.</summary>
+    private static (float Declination, float Inclination) MagneticField(
+        ref BinaryMessageReader r
+    ) => r.Remaining >= 8 ? (r.Float32(), r.Float32()) : (float.NaN, float.NaN);
 
     private static EkfQuaternionLog Quaternion(ref BinaryMessageReader r)
     {
@@ -244,14 +252,8 @@ public static class BinaryLogParser
         var q = r.Quaternion();
         var std = r.Vector3();
         var status = r.UInt32();
-        return new(
-            time,
-            q,
-            std,
-            status,
-            r.Remaining >= 4 ? r.Float32() : float.NaN,
-            r.Remaining >= 4 ? r.Float32() : float.NaN
-        );
+        var (declination, inclination) = MagneticField(ref r);
+        return new(time, q, std, status, declination, inclination);
     }
 
     private static EkfNavigationLog Navigation(ref BinaryMessageReader r) =>

@@ -13,6 +13,18 @@ cc -std=c11 -O2 \
   "$upstream/common/crc/sbgCrc.c" \
   "$upstream/common/streamBuffer/sbgStreamBuffer.c" \
   "$upstream/src/logs/sbgEComLogImu.c" \
+  "$upstream/src/logs/sbgEComLogStatus.c" \
+  "$upstream/src/logs/sbgEComLogMag.c" \
+  "$upstream/src/logs/sbgEComLogEkf.c" \
+  "$upstream/src/logs/sbgEComLogEkfRotAccel.c" \
+  "$upstream/src/logs/sbgEComLogDepth.c" \
+  "$upstream/src/logs/sbgEComLogDvl.c" \
+  "$upstream/src/logs/sbgEComLogEvent.c" \
+  "$upstream/src/logs/sbgEComLogOdometer.c" \
+  "$upstream/src/logs/sbgEComLogDiag.c" \
+  "$upstream/src/logs/sbgEComLogSessionInfo.c" \
+  "$upstream/src/logs/sbgEComLogVibMon.c" \
+  "$upstream/src/logs/sbgEComLogVelocity.c" \
   -lm -o "$oracle"
 DOTNET_CLI_HOME="${DOTNET_CLI_HOME:-/tmp/dotnet-sbg}" dotnet restore \
   "$repo_dir/tests/SbgECom.Tests/SbgECom.Tests.csproj" --ignore-failed-sources >/dev/null

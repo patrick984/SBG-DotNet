@@ -46,8 +46,10 @@ dotnet build tests/SbgECom.Tests/SbgECom.Tests.csproj
 ```
 
 The test script compiles an independent C oracle from the pinned upstream sources. It verifies C/C#
-CRC parity, standard frame bytes, and IMU parsing, plus incremental input, corrupt-frame recovery, and
-extended payload behavior in C#—without xUnit, NuGet test packages, P/Invoke, or runtime dependencies.
+CRC parity, standard frame bytes, and the parsing of every log type that `BinaryLogParser` handles
+(random payloads of the upstream size, each field compared with the upstream `ReadFromStream`
+function), plus incremental input, corrupt-frame recovery, and extended payload behavior in
+C#—without xUnit, NuGet test packages, P/Invoke, or runtime dependencies.
 
 The C# project itself has no `PackageReference` entries. Upstream C source is included only as a test
 reference and remains under its MIT license.
@@ -69,13 +71,14 @@ unchanged.
 | `EkfNavigationLog` | `Position` | `double[]` | `GeoPosition` | `Position[0]`, `[1]`, `[2]` become `Position.Latitude`, `.Longitude`, `.Altitude` |
 | `VectorAccuracyLog`, `AidingVectorLog` | `Vector`, `StandardDeviation` | `float[]` | `Vector3` | `Vector[0]` to `Vector.X` |
 | `DvlLog` | `Velocity`, `VelocityQuality` | `float[]` | `Vector3` | `Velocity[0]` to `Velocity.X` |
-| `MagLog` | `Magnetometers`, `Accelerometers` | `short[]` | `Int16Vector3` | `Magnetometers[0]` to `Magnetometers.X` |
+| `MagLog` | `Magnetometers`, `Accelerometers` | `short[]` | `Int16Vector3` (superseded, see [Layout fixes](#layout-fixes-december-2026)) | `Magnetometers[0]` to `Magnetometers.X` |
 | `BinaryMessageReader` | `Vector3()` | `float[]` | `System.Numerics.Vector3` | index with `.X`, `.Y`, `.Z` |
 
-`Int32Vector3`, `Int16Vector3` and `GeoPosition` are `readonly record struct` types in
+`Int32Vector3` and `GeoPosition` are `readonly record struct` types in
 `SbgECom.BinaryMessages`. `GeoPosition` holds latitude and longitude in degrees and altitude above
-mean sea level in meters. `BinaryMessageReader` gains `Int32Vector3()`, `Int16Vector3()`,
-`GeoPosition()` and `Quaternion()`. `RawDataLog.Data` and `SessionInfoLog.Data` stay `byte[]`.
+mean sea level in meters. `BinaryMessageReader` gains `Int32Vector3()`,
+`GeoPosition()` and `Quaternion()`. (`Int16Vector3` and `BinaryMessageReader.Int16Vector3()` were
+added here and removed again below.) `RawDataLog.Data` and `SessionInfoLog.Data` stay `byte[]`.
 
 The sensor sends a quaternion in W, X, Y, Z order. `System.Numerics.Quaternion` is constructed as
 (X, Y, Z, W), so the old indices map as follows. The text and CSV output still lists the elements in
@@ -91,6 +94,26 @@ wire order.
 Two logs parsed from the same payload now compare equal with `==` and `Equals`, and have the same
 hash code. Before, record equality compared the arrays by reference, so identical logs were unequal.
 `byte[]` fields still compare by reference.
+
+## Layout fixes (December 2026)
+
+Several records did not match the upstream sbgECom layouts. The parser now reads the same fields in
+the same order as the upstream `ReadFromStream` functions, and the test suite checks this against
+the C code for every log type. Text and CSV output follow the new records.
+
+| Record | Old | New |
+| --- | --- | --- |
+| `MagLog` | `Magnetometers` and `Accelerometers` as `Int16Vector3` (LSB), plus `ushort Rejection` | `Magnetometers` (`Vector3`, a.u.) and `Accelerometers` (`Vector3`, m/s²) as floats, 30 bytes; `Rejection` removed |
+| `Int16Vector3`, `BinaryMessageReader.Int16Vector3()` | public | removed |
+| `ImuShortLog` | `float Temperature` after `Status`, then the deltas | `Int32Vector3 DeltaVelocity`, `Int32Vector3 DeltaAngle`, then `short Temperature` |
+| `ImuShortLog.Temperature` | float, °C (reading real messages threw `EndOfStreamException`) | raw integer, 256 LSB per °C; output unit `LSB` |
+| `EkfRotationAccelerationBody` and `...Ned` (ids 52 and 53) | `VectorAccuracyLog` (`Vector`, `StandardDeviation`, m/s) | new `EkfRotationAccelerationLog` (`Rate` in rad/s, `Acceleration` in m/s²); `VectorAccuracyLog` remains for `EkfVelocityBody` |
+| `EkfEulerLog`, `EkfQuaternionLog` | `MagneticDeclination` and `MagneticInclination` each read when 4 bytes remain | read as a pair when 8 bytes remain, otherwise both are `NaN` |
+| `DiagnosticLog.Message` | trailing NUL bytes trimmed | ends at the first NUL byte, as a C string |
+
+`CsvMessageSerializer` no longer stops at a message that cannot be parsed. When the parser throws
+`EndOfStreamException` or `InvalidDataException`, that message is written as one raw hex row with
+unit `hex`, like an unknown message, and the export continues.
 
 ## Native AOT
 

@@ -1,9 +1,12 @@
 using System.Buffers.Binary;
 using System.Diagnostics;
+using System.Globalization;
+using System.Numerics;
 using SbgECom.BinaryMessages;
 using SbgECom.Protocol;
 
 var oracle = args.SingleOrDefault() ?? throw new ArgumentException("Path to C oracle is required.");
+var oraclePath = oracle;
 var capture = Environment.GetEnvironmentVariable("SBG_CAPTURE") == "1";
 
 // BEGIN MESSAGES
@@ -82,17 +85,17 @@ var ExpectedMessages = new Dictionary<string, (string Text, string[] Csv)>
         ]
     ),
     ["ImuShort"] = (
-        "ImuShortLog { TimeStamp=77, Status=0xFF, Temperature=36.5999985, DeltaVelocity[0]=1, DeltaVelocity[1]=-2, DeltaVelocity[2]=3, DeltaAngle[0]=-2147483648, DeltaAngle[1]=2147483647, DeltaAngle[2]=0 }",
+        "ImuShortLog { TimeStamp=77, Status=0xFF, DeltaVelocity[0]=1, DeltaVelocity[1]=-2, DeltaVelocity[2]=3, DeltaAngle[0]=-2147483648, DeltaAngle[1]=2147483647, DeltaAngle[2]=0, Temperature=9370 }",
         [
             "Timestamp,Message ID,Value,Unit",
             "77,ImuShort (44),255,",
-            "77,ImuShort (44),36.5999985,°C",
             "77,ImuShort (44),1,LSB",
             "77,ImuShort (44),-2,LSB",
             "77,ImuShort (44),3,LSB",
             "77,ImuShort (44),-2147483648,LSB",
             "77,ImuShort (44),2147483647,LSB",
             "77,ImuShort (44),0,LSB",
+            "77,ImuShort (44),9370,LSB",
             "",
         ]
     ),
@@ -125,6 +128,22 @@ var ExpectedMessages = new Dictionary<string, (string Text, string[] Csv)>
             "501,EkfEuler (6),1,",
             "501,EkfEuler (6),NaN,rad",
             "501,EkfEuler (6),NaN,rad",
+            "",
+        ]
+    ),
+    ["EkfEulerOneExtraFloat"] = (
+        "EkfEulerLog { TimeStamp=502, Euler[0]=0.100000001, Euler[1]=-0.200000003, Euler[2]=3, EulerStdDev[0]=0.00999999978, EulerStdDev[1]=0.0199999996, EulerStdDev[2]=0.0299999993, Status=0x1, MagneticDeclination=NaN, MagneticInclination=NaN }",
+        [
+            "Timestamp,Message ID,Value,Unit",
+            "502,EkfEuler (6),0.100000001,rad",
+            "502,EkfEuler (6),-0.200000003,rad",
+            "502,EkfEuler (6),3,rad",
+            "502,EkfEuler (6),0.00999999978,rad",
+            "502,EkfEuler (6),0.0199999996,rad",
+            "502,EkfEuler (6),0.0299999993,rad",
+            "502,EkfEuler (6),1,",
+            "502,EkfEuler (6),NaN,rad",
+            "502,EkfEuler (6),NaN,rad",
             "",
         ]
     ),
@@ -180,17 +199,31 @@ var ExpectedMessages = new Dictionary<string, (string Text, string[] Csv)>
             "",
         ]
     ),
+    ["EkfRotationAccelerationBody"] = (
+        "EkfRotationAccelerationLog { TimeStamp=802, Status=0x3, Rate[0]=0.00999999978, Rate[1]=-0.0199999996, Rate[2]=0.0299999993, Acceleration[0]=0.5, Acceleration[1]=-9.81000042, Acceleration[2]=1 }",
+        [
+            "Timestamp,Message ID,Value,Unit",
+            "802,EkfRotationAccelerationBody (52),3,",
+            "802,EkfRotationAccelerationBody (52),0.00999999978,rad/s",
+            "802,EkfRotationAccelerationBody (52),-0.0199999996,rad/s",
+            "802,EkfRotationAccelerationBody (52),0.0299999993,rad/s",
+            "802,EkfRotationAccelerationBody (52),0.5,m/s²",
+            "802,EkfRotationAccelerationBody (52),-9.81000042,m/s²",
+            "802,EkfRotationAccelerationBody (52),1,m/s²",
+            "",
+        ]
+    ),
     ["EkfRotationAccelerationNed"] = (
-        "VectorAccuracyLog { TimeStamp=801, Status=0x2, Vector[0]=4, Vector[1]=5, Vector[2]=6, StandardDeviation[0]=0.400000006, StandardDeviation[1]=0.5, StandardDeviation[2]=0.600000024 }",
+        "EkfRotationAccelerationLog { TimeStamp=801, Status=0x2, Rate[0]=4, Rate[1]=5, Rate[2]=6, Acceleration[0]=0.400000006, Acceleration[1]=0.5, Acceleration[2]=0.600000024 }",
         [
             "Timestamp,Message ID,Value,Unit",
             "801,EkfRotationAccelerationNed (53),2,",
-            "801,EkfRotationAccelerationNed (53),4,m/s",
-            "801,EkfRotationAccelerationNed (53),5,m/s",
-            "801,EkfRotationAccelerationNed (53),6,m/s",
-            "801,EkfRotationAccelerationNed (53),0.400000006,m/s",
-            "801,EkfRotationAccelerationNed (53),0.5,m/s",
-            "801,EkfRotationAccelerationNed (53),0.600000024,m/s",
+            "801,EkfRotationAccelerationNed (53),4,rad/s",
+            "801,EkfRotationAccelerationNed (53),5,rad/s",
+            "801,EkfRotationAccelerationNed (53),6,rad/s",
+            "801,EkfRotationAccelerationNed (53),0.400000006,m/s²",
+            "801,EkfRotationAccelerationNed (53),0.5,m/s²",
+            "801,EkfRotationAccelerationNed (53),0.600000024,m/s²",
             "",
         ]
     ),
@@ -271,17 +304,16 @@ var ExpectedMessages = new Dictionary<string, (string Text, string[] Csv)>
         ]
     ),
     ["Mag"] = (
-        "MagLog { TimeStamp=1300, Status=0x7, Magnetometers[0]=-100, Magnetometers[1]=200, Magnetometers[2]=-32768, Accelerometers[0]=32767, Accelerometers[1]=0, Accelerometers[2]=-1, Rejection=5 }",
+        "MagLog { TimeStamp=1300, Status=0x7, Magnetometers[0]=0.25, Magnetometers[1]=-0.5, Magnetometers[2]=48.5, Accelerometers[0]=0.100000001, Accelerometers[1]=-9.81000042, Accelerometers[2]=0 }",
         [
             "Timestamp,Message ID,Value,Unit",
             "1300,Mag (4),7,",
-            "1300,Mag (4),-100,LSB",
-            "1300,Mag (4),200,LSB",
-            "1300,Mag (4),-32768,LSB",
-            "1300,Mag (4),32767,LSB",
-            "1300,Mag (4),0,LSB",
-            "1300,Mag (4),-1,LSB",
-            "1300,Mag (4),5,",
+            "1300,Mag (4),0.25,a.u.",
+            "1300,Mag (4),-0.5,a.u.",
+            "1300,Mag (4),48.5,a.u.",
+            "1300,Mag (4),0.100000001,m/s²",
+            "1300,Mag (4),-9.81000042,m/s²",
+            "1300,Mag (4),0,m/s²",
             "",
         ]
     ),
@@ -319,6 +351,16 @@ var ExpectedMessages = new Dictionary<string, (string Text, string[] Csv)>
             "1501,Diagnostic (48),3,",
             "1501,Diagnostic (48),8,",
             "1501,Diagnostic (48),\"a,b \"\"quoted\"\" c\",",
+            "",
+        ]
+    ),
+    ["DiagnosticEmbeddedNul"] = (
+        "DiagnosticLog { TimeStamp=1503, Type=1, ErrorCode=2, Message=ab }",
+        [
+            "Timestamp,Message ID,Value,Unit",
+            "1503,Diagnostic (48),1,",
+            "1503,Diagnostic (48),2,",
+            "1503,Diagnostic (48),ab,",
             "",
         ]
     ),
@@ -382,12 +424,14 @@ var tests = new (string Name, Action Test)[]
     ("C CRC parity", CrcParity),
     ("C frame parity", FrameParity),
     ("C IMU parser parity", ImuParity),
+    ("C parser parity for every parsed log type", LogParity),
     ("fragmented stream", FragmentedStream),
     ("noise and CRC recovery", Recovery),
     ("extended payload", ExtendedPayload),
     ("human-readable messages", HumanReadable),
     ("CSV serialization", CsvSerialization),
     ("every message type text and CSV", EveryMessageType),
+    ("CSV writes a malformed message as hex and continues", CsvMalformedMessage),
     ("identical payloads parse to equal records", RecordEquality),
     ("quaternion keeps W,X,Y,Z wire order", QuaternionOrder),
     ("decoder error sequence", DecoderErrorSequence),
@@ -449,6 +493,206 @@ void ImuParity()
         $"{log.TimeStamp},{log.Status},{log.Accelerometers.X:G9},{log.Temperature:G9},{log.DeltaAngle.Z:G9}";
     Equal(C(oracle, "imu", Hex(p)), actual);
 }
+void LogParity()
+{
+    // (name, oracle mode, message ids, payload sizes). Sizes follow the upstream ReadFromStream
+    // functions, including each optional trailing field present and absent.
+    var fixedCases = new (string Name, string Mode, BinaryLog[] Ids, int[] Sizes)[]
+    {
+        ("Status", "status", [BinaryLog.Status], [27, 26, 22]),
+        ("Imu", "imufull", [BinaryLog.ImuData], [58]),
+        ("ImuShort", "imushort", [BinaryLog.ImuShort], [32]),
+        ("Euler", "euler", [BinaryLog.EkfEuler], [40, 36, 32]),
+        ("Quaternion", "quat", [BinaryLog.EkfQuaternion], [44, 40, 36]),
+        ("Nav", "nav", [BinaryLog.EkfNavigation], [72]),
+        ("VelocityBody", "velbody", [BinaryLog.EkfVelocityBody], [32]),
+        (
+            "RotAccel",
+            "rotaccel",
+            [BinaryLog.EkfRotationAccelerationBody, BinaryLog.EkfRotationAccelerationNed],
+            [32]
+        ),
+        ("Velocity1", "velocity", [BinaryLog.Velocity1], [30]),
+        ("Depth", "depth", [BinaryLog.Depth], [14]),
+        ("Dvl", "dvl", [BinaryLog.DvlBottomTrack, BinaryLog.DvlWaterTrack], [30]),
+        (
+            "Event",
+            "event",
+            [
+                BinaryLog.EventA,
+                BinaryLog.EventB,
+                BinaryLog.EventC,
+                BinaryLog.EventD,
+                BinaryLog.EventE,
+                BinaryLog.EventOutA,
+                BinaryLog.EventOutB,
+            ],
+            [14]
+        ),
+        ("Mag", "mag", [BinaryLog.Mag], [30]),
+        ("Odometer", "odometer", [BinaryLog.OdometerVelocity], [10]),
+    };
+    var failures = new Dictionary<string, string>(); // first failure per case
+    void Check(string label, string mode, BinaryLog id, byte[] payload)
+    {
+        var (exit, expected) = Oracle(mode, payload);
+        string actual;
+        try
+        {
+            actual = Fields(BinaryLogParser.Parse(0, (byte)id, payload));
+        }
+        catch (Exception e) when (e is EndOfStreamException or InvalidDataException)
+        {
+            if (exit != 0)
+                return;
+            failures.TryAdd(label, $"C# threw {e.GetType().Name}, oracle: {expected}");
+            return;
+        }
+        if (exit != 0)
+            failures.TryAdd(label, $"oracle rejected the payload but C# returned: {actual}");
+        else if (NormalizeOracle(expected) != actual)
+            failures.TryAdd(label, $"oracle {NormalizeOracle(expected)} != C# {actual}");
+    }
+    foreach (var (name, mode, ids, sizes) in fixedCases)
+    foreach (var id in ids)
+    {
+        foreach (var size in sizes)
+        foreach (var payload in RandomPayloads(size, name.Length * 31 + size))
+            Check($"{name} {id} size {size}", mode, id, payload.Bytes);
+        // One byte short of the smallest valid layout is rejected by both.
+        Check($"{name} {id} truncated", mode, id, RandomBytes(new Random(3), sizes.Min() - 1));
+    }
+    var random = new Random(0xd1a6);
+    for (var trial = 0; trial < 24; trial++)
+    {
+        var text = new byte[random.Next(0, 40)];
+        for (var i = 0; i < text.Length; i++)
+            text[i] = (byte)random.Next(0x20, 0x7f);
+        // trial 0..7 plain, 8..15 trailing NULs, 16..23 an embedded NUL then more text
+        if (trial >= 8 && trial < 16)
+            text = [.. text, 0, 0];
+        else if (trial >= 16 && text.Length > 1)
+            text[random.Next(text.Length)] = 0;
+        var header = new byte[6];
+        random.NextBytes(header);
+        Check($"Diagnostic trial {trial}", "diag", BinaryLog.Diagnostic, [.. header, .. text]);
+    }
+    Check(
+        "Diagnostic embedded NUL",
+        "diag",
+        BinaryLog.Diagnostic,
+        [1, 0, 0, 0, 2, 3, .. "ab\0cd"u8]
+    );
+    Check("Diagnostic empty message", "diag", BinaryLog.Diagnostic, [1, 0, 0, 0, 2, 3]);
+    foreach (
+        var (mode, id, maxSize) in new[]
+        {
+            ("session", BinaryLog.SessionInfo, 256),
+            ("vibfft", BinaryLog.VibrationFft, 64),
+        }
+    )
+        for (var trial = 0; trial < 12; trial++)
+        {
+            var count = random.Next(1, 10);
+            var index = trial == 11 ? count : random.Next(count); // last trial: index out of range
+            var size = random.Next(0, maxSize + 1);
+            var data = RandomBytes(random, size);
+            byte[] page =
+            [
+                .. BitConverter.GetBytes((ushort)index),
+                .. BitConverter.GetBytes((ushort)count),
+                .. BitConverter.GetBytes((ushort)size),
+                .. data,
+            ];
+            Check($"{id} trial {trial}", mode, id, page);
+        }
+    if (failures.Count > 0)
+        throw new Exception(
+            $"{failures.Count} parity failures{Environment.NewLine}"
+                + string.Join(Environment.NewLine, failures.Select(f => $"{f.Key}: {f.Value}"))
+        );
+}
+IEnumerable<(string Label, byte[] Bytes)> RandomPayloads(int size, int salt)
+{
+    var special = new uint[]
+    {
+        0x80000000,
+        0x7fc00000,
+        0xffc00000,
+        0x7f800000,
+        0xff800000,
+        0x00000001,
+        BitConverter.SingleToUInt32Bits(1.5f),
+    };
+    for (var seed = 1; seed <= 9; seed++)
+    {
+        var random = new Random(unchecked(seed * 7919 + salt));
+        var bytes = RandomBytes(random, size);
+        // seeds 7..9 overwrite a few words with -0, NaN, infinity and denormals
+        if (seed >= 7)
+            for (var i = 0; i < 6; i++)
+                BinaryPrimitives.WriteUInt32LittleEndian(
+                    bytes.AsSpan(random.Next(0, size - 3)),
+                    special[random.Next(special.Length)]
+                );
+        yield return ($"seed {seed}", bytes);
+    }
+}
+(int Exit, string Output) Oracle(string mode, byte[] payload)
+{
+    var info = new ProcessStartInfo(oraclePath)
+    {
+        RedirectStandardOutput = true,
+        RedirectStandardError = true,
+        UseShellExecute = false,
+    };
+    info.ArgumentList.Add(mode);
+    info.ArgumentList.Add(Hex(payload));
+    var p = Process.Start(info)!;
+    var output = p.StandardOutput.ReadToEnd().TrimEnd('\n');
+    p.StandardError.ReadToEnd();
+    p.WaitForExit();
+    return (p.ExitCode, output);
+}
+
+// C prints nan, -nan, inf and -inf; .NET prints NaN, Infinity and -Infinity.
+static string NormalizeOracle(string line) =>
+    string.Join(
+        ',',
+        line.Split(',')
+            .Select(token =>
+                token.TrimStart('-') switch
+                {
+                    "nan" => "NaN",
+                    "inf" => token[0] == '-' ? "-Infinity" : "Infinity",
+                    _ => token,
+                }
+            )
+    );
+
+/// <summary>Flattens a parsed record into comma-separated fields in declaration order.</summary>
+static string Fields(object parsed) =>
+    string.Join(',', parsed.GetType().GetProperties().SelectMany(p => Flatten(p.GetValue(parsed))));
+static string[] Flatten(object? value) =>
+    value switch
+    {
+        float f => [F(f)],
+        double d => [D(d)],
+        Vector3 v => [F(v.X), F(v.Y), F(v.Z)],
+        Quaternion q => [F(q.W), F(q.X), F(q.Y), F(q.Z)],
+        Int32Vector3 v => [$"{v.X}", $"{v.Y}", $"{v.Z}"],
+        GeoPosition g => [D(g.Latitude), D(g.Longitude), D(g.Altitude)],
+        byte[] b => [Hex(b)],
+        _ => [Convert.ToString(value, CultureInfo.InvariantCulture)!],
+    };
+static string D(double d) => d.ToString("G17", CultureInfo.InvariantCulture).Replace('E', 'e');
+static byte[] RandomBytes(Random random, int count)
+{
+    var bytes = new byte[count];
+    random.NextBytes(bytes);
+    return bytes;
+}
+static string F(float f) => f.ToString("G9", CultureInfo.InvariantCulture).Replace('E', 'e');
 void FragmentedStream()
 {
     var frame = SbgFrameCodec.Encode(0, 6, [1, 2, 3]);
@@ -626,7 +870,7 @@ static (string Name, byte Class, byte Id, byte[] Payload)[] MessageCases() =>
             "ImuShort",
             0,
             44,
-            Payload(77u, (ushort)0x00FF, 36.6f, 1, -2, 3, -2147483648, 2147483647, 0)
+            Payload(77u, (ushort)0x00FF, 1, -2, 3, -2147483648, 2147483647, 0, (short)9370)
         ),
         (
             "EkfEuler",
@@ -635,6 +879,13 @@ static (string Name, byte Class, byte Id, byte[] Payload)[] MessageCases() =>
             Payload(500u, 0.1f, -0.2f, 3.0f, 0.01f, 0.02f, 0.03f, 0x30000000u, 0.0123f, 1.0472f)
         ),
         ("EkfEulerShort", 0, 6, Payload(501u, 0.1f, -0.2f, 3.0f, 0.01f, 0.02f, 0.03f, 0x1u)),
+        // A lone trailing float is not a declination/inclination pair: both stay NaN.
+        (
+            "EkfEulerOneExtraFloat",
+            0,
+            6,
+            Payload(502u, 0.1f, -0.2f, 3.0f, 0.01f, 0.02f, 0.03f, 0x1u, 0.5f)
+        ),
         (
             "EkfQuaternion",
             0,
@@ -664,6 +915,12 @@ static (string Name, byte Class, byte Id, byte[] Payload)[] MessageCases() =>
             )
         ),
         ("EkfVelocityBody", 0, 54, Payload(800u, 0x80000001u, 1f, 2f, 3f, 0.1f, 0.2f, 0.3f)),
+        (
+            "EkfRotationAccelerationBody",
+            0,
+            52,
+            Payload(802u, 3u, 0.01f, -0.02f, 0.03f, 0.5f, -9.81f, 1f)
+        ),
         ("EkfRotationAccelerationNed", 0, 53, Payload(801u, 2u, 4f, 5f, 6f, 0.4f, 0.5f, 0.6f)),
         ("AidingVector", 0, 58, Payload(900u, (ushort)9, 1f, 2f, 3f, 0.1f, 0.2f, 0.3f)),
         ("Depth", 0, 47, Payload(42u, (ushort)3, 101325.5f, 12.25f)),
@@ -686,22 +943,7 @@ static (string Name, byte Class, byte Id, byte[] Payload)[] MessageCases() =>
             Payload(1200u, (ushort)0xF, (ushort)1, (ushort)2, (ushort)3, (ushort)65535)
         ),
         ("EventOutB", 0, 46, Payload(1201u, (ushort)0, (ushort)0, (ushort)0, (ushort)0, (ushort)0)),
-        (
-            "Mag",
-            0,
-            4,
-            Payload(
-                1300u,
-                (ushort)0x7,
-                (short)-100,
-                (short)200,
-                (short)-32768,
-                (short)32767,
-                (short)0,
-                (short)-1,
-                (ushort)5
-            )
-        ),
+        ("Mag", 0, 4, Payload(1300u, (ushort)0x7, 0.25f, -0.5f, 48.5f, 0.1f, -9.81f, 0f)),
         ("Odometer", 0, 19, Payload(1400u, (ushort)1, 1.25f)),
         ("Gnss1Raw", 0, 31, Payload(new byte[] { 0, 1, 0xAB, 0xFF })),
         ("RtcmRawEmpty", 0, 49, Payload(Array.Empty<byte>())),
@@ -712,6 +954,7 @@ static (string Name, byte Class, byte Id, byte[] Payload)[] MessageCases() =>
             48,
             Payload(1501u, (byte)3, (byte)8, "a,b \"quoted\" c", (byte)0, (byte)0)
         ),
+        ("DiagnosticEmbeddedNul", 0, 48, Payload(1503u, (byte)1, (byte)2, "ab\0cd")),
         ("DiagnosticNewline", 0, 48, Payload(1502u, (byte)3, (byte)8, "line1\nline2")),
         ("SessionInfo", 0, 55, Payload((ushort)0, (ushort)2, (ushort)3, new byte[] { 1, 2, 3 })),
         (
@@ -792,6 +1035,34 @@ void EveryMessageType()
         CsvMessageSerializer.Write(writer, [new SbgMessage(cls, id, payload)]);
         Equal(string.Join("|", expectedCsv), string.Join("|", CsvLines(writer.ToString())));
     }
+}
+void CsvMalformedMessage()
+{
+    var good = Payload(1400u, (ushort)1, 1.25f);
+    var truncated = Payload(77u, (ushort)1, 1, 2, 3); // an ImuShort cut off after DeltaVelocity[2]
+    var badPage = Payload((ushort)5, (ushort)2, (ushort)0); // page index >= page count
+    var csv = CsvLines(
+        CsvMessageSerializer.Serialize([
+            new SbgMessage(0, (byte)BinaryLog.OdometerVelocity, good),
+            new SbgMessage(0, (byte)BinaryLog.ImuShort, truncated),
+            new SbgMessage(0, (byte)BinaryLog.SessionInfo, badPage),
+            new SbgMessage(0, (byte)BinaryLog.OdometerVelocity, good),
+        ])
+    );
+    Equal(
+        string.Join(
+            "|",
+            "Timestamp,Message ID,Value,Unit",
+            "1400,OdometerVelocity (19),1,",
+            "1400,OdometerVelocity (19),1.25,m/s",
+            $",ImuShort (44),{Convert.ToHexString(truncated)},hex",
+            $",SessionInfo (55),{Convert.ToHexString(badPage)},hex",
+            "1400,OdometerVelocity (19),1,",
+            "1400,OdometerVelocity (19),1.25,m/s",
+            ""
+        ),
+        string.Join("|", csv)
+    );
 }
 static byte[] Frame(byte cls, byte id, byte[] payload) => SbgFrameCodec.Encode(cls, id, payload);
 static byte[] Corrupt(byte[] frame, int index)
