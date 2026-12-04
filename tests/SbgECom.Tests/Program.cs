@@ -85,17 +85,17 @@ var ExpectedMessages = new Dictionary<string, (string Text, string[] Csv)>
         ]
     ),
     ["ImuShort"] = (
-        "ImuShortLog { TimeStamp=77, Status=0xFF, Temperature=36.5999985, DeltaVelocity[0]=1, DeltaVelocity[1]=-2, DeltaVelocity[2]=3, DeltaAngle[0]=-2147483648, DeltaAngle[1]=2147483647, DeltaAngle[2]=0 }",
+        "ImuShortLog { TimeStamp=77, Status=0xFF, DeltaVelocity[0]=1, DeltaVelocity[1]=-2, DeltaVelocity[2]=3, DeltaAngle[0]=-2147483648, DeltaAngle[1]=2147483647, DeltaAngle[2]=0, Temperature=9370 }",
         [
             "Timestamp,Message ID,Value,Unit",
             "77,ImuShort (44),255,",
-            "77,ImuShort (44),36.5999985,°C",
             "77,ImuShort (44),1,LSB",
             "77,ImuShort (44),-2,LSB",
             "77,ImuShort (44),3,LSB",
             "77,ImuShort (44),-2147483648,LSB",
             "77,ImuShort (44),2147483647,LSB",
             "77,ImuShort (44),0,LSB",
+            "77,ImuShort (44),9370,LSB",
             "",
         ]
     ),
@@ -128,6 +128,22 @@ var ExpectedMessages = new Dictionary<string, (string Text, string[] Csv)>
             "501,EkfEuler (6),1,",
             "501,EkfEuler (6),NaN,rad",
             "501,EkfEuler (6),NaN,rad",
+            "",
+        ]
+    ),
+    ["EkfEulerOneExtraFloat"] = (
+        "EkfEulerLog { TimeStamp=502, Euler[0]=0.100000001, Euler[1]=-0.200000003, Euler[2]=3, EulerStdDev[0]=0.00999999978, EulerStdDev[1]=0.0199999996, EulerStdDev[2]=0.0299999993, Status=0x1, MagneticDeclination=NaN, MagneticInclination=NaN }",
+        [
+            "Timestamp,Message ID,Value,Unit",
+            "502,EkfEuler (6),0.100000001,rad",
+            "502,EkfEuler (6),-0.200000003,rad",
+            "502,EkfEuler (6),3,rad",
+            "502,EkfEuler (6),0.00999999978,rad",
+            "502,EkfEuler (6),0.0199999996,rad",
+            "502,EkfEuler (6),0.0299999993,rad",
+            "502,EkfEuler (6),1,",
+            "502,EkfEuler (6),NaN,rad",
+            "502,EkfEuler (6),NaN,rad",
             "",
         ]
     ),
@@ -183,17 +199,31 @@ var ExpectedMessages = new Dictionary<string, (string Text, string[] Csv)>
             "",
         ]
     ),
+    ["EkfRotationAccelerationBody"] = (
+        "EkfRotationAccelerationLog { TimeStamp=802, Status=0x3, Rate[0]=0.00999999978, Rate[1]=-0.0199999996, Rate[2]=0.0299999993, Acceleration[0]=0.5, Acceleration[1]=-9.81000042, Acceleration[2]=1 }",
+        [
+            "Timestamp,Message ID,Value,Unit",
+            "802,EkfRotationAccelerationBody (52),3,",
+            "802,EkfRotationAccelerationBody (52),0.00999999978,rad/s",
+            "802,EkfRotationAccelerationBody (52),-0.0199999996,rad/s",
+            "802,EkfRotationAccelerationBody (52),0.0299999993,rad/s",
+            "802,EkfRotationAccelerationBody (52),0.5,m/s²",
+            "802,EkfRotationAccelerationBody (52),-9.81000042,m/s²",
+            "802,EkfRotationAccelerationBody (52),1,m/s²",
+            "",
+        ]
+    ),
     ["EkfRotationAccelerationNed"] = (
-        "VectorAccuracyLog { TimeStamp=801, Status=0x2, Vector[0]=4, Vector[1]=5, Vector[2]=6, StandardDeviation[0]=0.400000006, StandardDeviation[1]=0.5, StandardDeviation[2]=0.600000024 }",
+        "EkfRotationAccelerationLog { TimeStamp=801, Status=0x2, Rate[0]=4, Rate[1]=5, Rate[2]=6, Acceleration[0]=0.400000006, Acceleration[1]=0.5, Acceleration[2]=0.600000024 }",
         [
             "Timestamp,Message ID,Value,Unit",
             "801,EkfRotationAccelerationNed (53),2,",
-            "801,EkfRotationAccelerationNed (53),4,m/s",
-            "801,EkfRotationAccelerationNed (53),5,m/s",
-            "801,EkfRotationAccelerationNed (53),6,m/s",
-            "801,EkfRotationAccelerationNed (53),0.400000006,m/s",
-            "801,EkfRotationAccelerationNed (53),0.5,m/s",
-            "801,EkfRotationAccelerationNed (53),0.600000024,m/s",
+            "801,EkfRotationAccelerationNed (53),4,rad/s",
+            "801,EkfRotationAccelerationNed (53),5,rad/s",
+            "801,EkfRotationAccelerationNed (53),6,rad/s",
+            "801,EkfRotationAccelerationNed (53),0.400000006,m/s²",
+            "801,EkfRotationAccelerationNed (53),0.5,m/s²",
+            "801,EkfRotationAccelerationNed (53),0.600000024,m/s²",
             "",
         ]
     ),
@@ -274,17 +304,16 @@ var ExpectedMessages = new Dictionary<string, (string Text, string[] Csv)>
         ]
     ),
     ["Mag"] = (
-        "MagLog { TimeStamp=1300, Status=0x7, Magnetometers[0]=-100, Magnetometers[1]=200, Magnetometers[2]=-32768, Accelerometers[0]=32767, Accelerometers[1]=0, Accelerometers[2]=-1, Rejection=5 }",
+        "MagLog { TimeStamp=1300, Status=0x7, Magnetometers[0]=0.25, Magnetometers[1]=-0.5, Magnetometers[2]=48.5, Accelerometers[0]=0.100000001, Accelerometers[1]=-9.81000042, Accelerometers[2]=0 }",
         [
             "Timestamp,Message ID,Value,Unit",
             "1300,Mag (4),7,",
-            "1300,Mag (4),-100,LSB",
-            "1300,Mag (4),200,LSB",
-            "1300,Mag (4),-32768,LSB",
-            "1300,Mag (4),32767,LSB",
-            "1300,Mag (4),0,LSB",
-            "1300,Mag (4),-1,LSB",
-            "1300,Mag (4),5,",
+            "1300,Mag (4),0.25,a.u.",
+            "1300,Mag (4),-0.5,a.u.",
+            "1300,Mag (4),48.5,a.u.",
+            "1300,Mag (4),0.100000001,m/s²",
+            "1300,Mag (4),-9.81000042,m/s²",
+            "1300,Mag (4),0,m/s²",
             "",
         ]
     ),
@@ -322,6 +351,16 @@ var ExpectedMessages = new Dictionary<string, (string Text, string[] Csv)>
             "1501,Diagnostic (48),3,",
             "1501,Diagnostic (48),8,",
             "1501,Diagnostic (48),\"a,b \"\"quoted\"\" c\",",
+            "",
+        ]
+    ),
+    ["DiagnosticEmbeddedNul"] = (
+        "DiagnosticLog { TimeStamp=1503, Type=1, ErrorCode=2, Message=ab }",
+        [
+            "Timestamp,Message ID,Value,Unit",
+            "1503,Diagnostic (48),1,",
+            "1503,Diagnostic (48),2,",
+            "1503,Diagnostic (48),ab,",
             "",
         ]
     ),
@@ -830,7 +869,7 @@ static (string Name, byte Class, byte Id, byte[] Payload)[] MessageCases() =>
             "ImuShort",
             0,
             44,
-            Payload(77u, (ushort)0x00FF, 36.6f, 1, -2, 3, -2147483648, 2147483647, 0)
+            Payload(77u, (ushort)0x00FF, 1, -2, 3, -2147483648, 2147483647, 0, (short)9370)
         ),
         (
             "EkfEuler",
@@ -839,6 +878,13 @@ static (string Name, byte Class, byte Id, byte[] Payload)[] MessageCases() =>
             Payload(500u, 0.1f, -0.2f, 3.0f, 0.01f, 0.02f, 0.03f, 0x30000000u, 0.0123f, 1.0472f)
         ),
         ("EkfEulerShort", 0, 6, Payload(501u, 0.1f, -0.2f, 3.0f, 0.01f, 0.02f, 0.03f, 0x1u)),
+        // A lone trailing float is not a declination/inclination pair: both stay NaN.
+        (
+            "EkfEulerOneExtraFloat",
+            0,
+            6,
+            Payload(502u, 0.1f, -0.2f, 3.0f, 0.01f, 0.02f, 0.03f, 0x1u, 0.5f)
+        ),
         (
             "EkfQuaternion",
             0,
@@ -868,6 +914,12 @@ static (string Name, byte Class, byte Id, byte[] Payload)[] MessageCases() =>
             )
         ),
         ("EkfVelocityBody", 0, 54, Payload(800u, 0x80000001u, 1f, 2f, 3f, 0.1f, 0.2f, 0.3f)),
+        (
+            "EkfRotationAccelerationBody",
+            0,
+            52,
+            Payload(802u, 3u, 0.01f, -0.02f, 0.03f, 0.5f, -9.81f, 1f)
+        ),
         ("EkfRotationAccelerationNed", 0, 53, Payload(801u, 2u, 4f, 5f, 6f, 0.4f, 0.5f, 0.6f)),
         ("AidingVector", 0, 58, Payload(900u, (ushort)9, 1f, 2f, 3f, 0.1f, 0.2f, 0.3f)),
         ("Depth", 0, 47, Payload(42u, (ushort)3, 101325.5f, 12.25f)),
@@ -890,22 +942,7 @@ static (string Name, byte Class, byte Id, byte[] Payload)[] MessageCases() =>
             Payload(1200u, (ushort)0xF, (ushort)1, (ushort)2, (ushort)3, (ushort)65535)
         ),
         ("EventOutB", 0, 46, Payload(1201u, (ushort)0, (ushort)0, (ushort)0, (ushort)0, (ushort)0)),
-        (
-            "Mag",
-            0,
-            4,
-            Payload(
-                1300u,
-                (ushort)0x7,
-                (short)-100,
-                (short)200,
-                (short)-32768,
-                (short)32767,
-                (short)0,
-                (short)-1,
-                (ushort)5
-            )
-        ),
+        ("Mag", 0, 4, Payload(1300u, (ushort)0x7, 0.25f, -0.5f, 48.5f, 0.1f, -9.81f, 0f)),
         ("Odometer", 0, 19, Payload(1400u, (ushort)1, 1.25f)),
         ("Gnss1Raw", 0, 31, Payload(new byte[] { 0, 1, 0xAB, 0xFF })),
         ("RtcmRawEmpty", 0, 49, Payload(Array.Empty<byte>())),
@@ -916,6 +953,7 @@ static (string Name, byte Class, byte Id, byte[] Payload)[] MessageCases() =>
             48,
             Payload(1501u, (byte)3, (byte)8, "a,b \"quoted\" c", (byte)0, (byte)0)
         ),
+        ("DiagnosticEmbeddedNul", 0, 48, Payload(1503u, (byte)1, (byte)2, "ab\0cd")),
         ("DiagnosticNewline", 0, 48, Payload(1502u, (byte)3, (byte)8, "line1\nline2")),
         ("SessionInfo", 0, 55, Payload((ushort)0, (ushort)2, (ushort)3, new byte[] { 1, 2, 3 })),
         (

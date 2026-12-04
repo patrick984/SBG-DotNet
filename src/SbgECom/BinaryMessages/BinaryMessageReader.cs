@@ -32,13 +32,17 @@ public ref struct BinaryMessageReader(ReadOnlySpan<byte> payload)
 
     public byte[] Bytes(int count) => Take(count).ToArray();
 
-    public string Utf8(int count) => Encoding.UTF8.GetString(Take(count)).TrimEnd('\0');
+    /// <summary>Reads a C string stored in a fixed-size field: it ends at the first NUL byte.</summary>
+    public string Utf8(int count)
+    {
+        var field = Take(count);
+        var nul = field.IndexOf((byte)0);
+        return Encoding.UTF8.GetString(nul < 0 ? field : field[..nul]);
+    }
 
     public Vector3 Vector3() => new(Float32(), Float32(), Float32());
 
     public Int32Vector3 Int32Vector3() => new(Int32(), Int32(), Int32());
-
-    public Int16Vector3 Int16Vector3() => new(Int16(), Int16(), Int16());
 
     public GeoPosition GeoPosition() => new(Float64(), Float64(), Float64());
 

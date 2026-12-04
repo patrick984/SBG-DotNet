@@ -336,9 +336,9 @@ internal static class MessageFields
             case ImuShortLog value:
                 sink.Scalar("TimeStamp", NoIndex, value.TimeStamp, "µs");
                 sink.Status("Status", value.Status);
-                sink.Scalar("Temperature", NoIndex, value.Temperature, "°C");
                 Vector(ref sink, "DeltaVelocity", value.DeltaVelocity, "LSB");
                 Vector(ref sink, "DeltaAngle", value.DeltaAngle, "LSB");
+                sink.Scalar("Temperature", NoIndex, value.Temperature, "LSB");
                 break;
             case EkfEulerLog value:
                 sink.Scalar("TimeStamp", NoIndex, value.TimeStamp, "µs");
@@ -373,6 +373,12 @@ internal static class MessageFields
                 Vector(ref sink, "Vector", value.Vector, "m/s");
                 Vector(ref sink, "StandardDeviation", value.StandardDeviation, "m/s");
                 break;
+            case EkfRotationAccelerationLog value:
+                sink.Scalar("TimeStamp", NoIndex, value.TimeStamp, "µs");
+                sink.Status("Status", value.Status);
+                Vector(ref sink, "Rate", value.Rate, "rad/s");
+                Vector(ref sink, "Acceleration", value.Acceleration, "m/s²");
+                break;
             case AidingVectorLog value:
                 sink.Scalar("TimeStamp", NoIndex, value.TimeStamp, "µs");
                 sink.Status("Status", value.Status);
@@ -402,9 +408,8 @@ internal static class MessageFields
             case MagLog value:
                 sink.Scalar("TimeStamp", NoIndex, value.TimeStamp, "µs");
                 sink.Status("Status", value.Status);
-                Vector(ref sink, "Magnetometers", value.Magnetometers, "LSB");
-                Vector(ref sink, "Accelerometers", value.Accelerometers, "LSB");
-                sink.Scalar("Rejection", NoIndex, value.Rejection, "");
+                Vector(ref sink, "Magnetometers", value.Magnetometers, "a.u.");
+                Vector(ref sink, "Accelerometers", value.Accelerometers, "m/s²");
                 break;
             case OdometerLog value:
                 sink.Scalar("TimeStamp", NoIndex, value.TimeStamp, "µs");
@@ -440,6 +445,7 @@ internal static class MessageFields
             EkfQuaternionLog => nameof(EkfQuaternionLog),
             EkfNavigationLog => nameof(EkfNavigationLog),
             VectorAccuracyLog => nameof(VectorAccuracyLog),
+            EkfRotationAccelerationLog => nameof(EkfRotationAccelerationLog),
             AidingVectorLog => nameof(AidingVectorLog),
             DepthLog => nameof(DepthLog),
             DvlLog => nameof(DvlLog),
@@ -461,14 +467,6 @@ internal static class MessageFields
     }
 
     private static void Vector<TSink>(ref TSink sink, string name, Int32Vector3 value, string unit)
-        where TSink : struct, IFieldSink
-    {
-        sink.Scalar(name, 0, value.X, unit);
-        sink.Scalar(name, 1, value.Y, unit);
-        sink.Scalar(name, 2, value.Z, unit);
-    }
-
-    private static void Vector<TSink>(ref TSink sink, string name, Int16Vector3 value, string unit)
         where TSink : struct, IFieldSink
     {
         sink.Scalar(name, 0, value.X, unit);
