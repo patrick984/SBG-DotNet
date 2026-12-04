@@ -199,7 +199,8 @@ public static class BinaryLogParser
                 r.UInt8(),
                 r.Utf8(r.Remaining)
             ),
-            BinaryLog.SessionInfo or BinaryLog.VibrationFft => Page(ref r),
+            BinaryLog.SessionInfo => Page(ref r, MaximumSessionInfoPageSize),
+            BinaryLog.VibrationFft => Page(ref r, MaximumVibrationFftPageSize),
             _ => payload.ToArray(),
         };
     }
@@ -273,13 +274,21 @@ public static class BinaryLogParser
     private static AidingVectorLog AidingVector(ref BinaryMessageReader r) =>
         new(r.UInt32(), r.UInt16(), r.Vector3(), r.Vector3());
 
-    private static SessionInfoLog Page(ref BinaryMessageReader r)
+    /// <summary>Upstream page buffer sizes: sbgEComLogSessionInfo.h and sbgEComLogVibMon.h.</summary>
+    private const int MaximumSessionInfoPageSize = 256;
+    private const int MaximumVibrationFftPageSize = 64;
+
+    private static SessionInfoLog Page(ref BinaryMessageReader r, int maximumSize)
     {
         var index = r.UInt16();
         var count = r.UInt16();
         var size = r.UInt16();
         if (index >= count)
             throw new InvalidDataException("Invalid page index.");
+        if (size > maximumSize)
+            throw new InvalidDataException(
+                $"Page size {size} exceeds the {maximumSize}-byte limit."
+            );
         return new(index, count, r.Bytes(size));
     }
 }

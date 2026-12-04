@@ -110,6 +110,7 @@ the C code for every log type. Text and CSV output follow the new records.
 | `EkfRotationAccelerationBody` and `...Ned` (ids 52 and 53) | `VectorAccuracyLog` (`Vector`, `StandardDeviation`, m/s) | new `EkfRotationAccelerationLog` (`Rate` in rad/s, `Acceleration` in m/s²); `VectorAccuracyLog` remains for `EkfVelocityBody` |
 | `EkfEulerLog`, `EkfQuaternionLog` | `MagneticDeclination` and `MagneticInclination` each read when 4 bytes remain | read as a pair when 8 bytes remain, otherwise both are `NaN` |
 | `DiagnosticLog.Message` | trailing NUL bytes trimmed | ends at the first NUL byte, as a C string |
+| `SessionInfoLog` (SessionInfo, VibrationFft) | any page size accepted | pages over 256 bytes (SessionInfo) or 64 bytes (VibrationFft) throw `InvalidDataException`, as upstream rejects them |
 
 `CsvMessageSerializer` no longer stops at a message that cannot be parsed. When the parser throws
 `EndOfStreamException` or `InvalidDataException`, that message is written as one raw hex row with
