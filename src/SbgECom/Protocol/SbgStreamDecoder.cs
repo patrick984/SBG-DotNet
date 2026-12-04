@@ -5,7 +5,16 @@ namespace SbgECom.Protocol;
 /// <summary>Incremental, noise-tolerant decoder with transparent extended-frame reassembly.</summary>
 public sealed class SbgStreamDecoder
 {
-    private readonly List<byte> _buffer = [];
+    private const int HeaderSize = 6;
+    private const int FrameOverhead = 9;
+    private const int InitialCapacity = 512;
+
+    private static ReadOnlySpan<byte> SyncBytes => [SbgFrameCodec.Sync1, SbgFrameCodec.Sync2];
+
+    // Live bytes are _buffer[_start.._end].
+    private byte[] _buffer = [];
+    private int _start;
+    private int _end;
     private LargeTransfer? _transfer;
 
     public event EventHandler<DecodeErrorEventArgs>? DecodeFailed;
@@ -13,152 +22,144 @@ public sealed class SbgStreamDecoder
     public IReadOnlyList<SbgMessage> Append(ReadOnlySpan<byte> data)
     {
         if (!data.IsEmpty)
-            _buffer.AddRange(data.ToArray());
-        var messages = new List<SbgMessage>();
-        while (TryTakeFrame(out var frame))
         {
-            if (!frame.IsExtended)
-                messages.Add(new(frame.MessageClass, frame.MessageId, frame.Payload));
-            else if (ProcessExtended(frame) is { } message)
-                messages.Add(message);
+            Reserve(data.Length);
+            data.CopyTo(_buffer.AsSpan(_end));
+            _end += data.Length;
         }
-        return messages;
+        List<SbgMessage>? messages = null;
+        while (TryTakeFrame(out var message))
+            if (message is not null)
+                (messages ??= []).Add(message);
+        return messages ?? (IReadOnlyList<SbgMessage>)[];
     }
 
     public void Reset()
     {
-        _buffer.Clear();
+        _start = 0;
+        _end = 0;
         _transfer = null;
     }
 
-    private bool TryTakeFrame(out Frame frame)
+    private void Reserve(int count)
     {
-        frame = default;
-        while (true)
+        if (_buffer.Length - _end >= count)
+            return;
+        var live = _end - _start;
+        if (live + count <= _buffer.Length)
         {
-            var sync = FindSync();
-            if (sync < 0)
-            {
-                if (_buffer.Count > 0 && _buffer[^1] == SbgFrameCodec.Sync1)
-                    _buffer.RemoveRange(0, _buffer.Count - 1);
-                else
-                    _buffer.Clear();
-                return false;
-            }
-            if (sync > 0)
-                _buffer.RemoveRange(0, sync);
-            if (_buffer.Count < 6)
-                return false;
-            var wirePayloadSize = _buffer[4] | (_buffer[5] << 8);
-            if (wirePayloadSize > SbgFrameCodec.MaximumPayloadSize)
-            {
-                Fail(DecodeError.InvalidFrame, Math.Min(_buffer.Count, 6));
-                _buffer.RemoveRange(0, 2);
-                continue;
-            }
-            var frameSize = wirePayloadSize + 9;
-            if (_buffer.Count < frameSize)
-                return false;
-            var bytes = _buffer.GetRange(0, frameSize).ToArray();
-            if (bytes[^1] != SbgFrameCodec.Etx)
-            {
-                Fail(DecodeError.InvalidFrame, frameSize);
-                _buffer.RemoveRange(0, 2);
-                continue;
-            }
-            var expected = BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(frameSize - 3));
-            var actual = Crc16.Compute(bytes.AsSpan(2, wirePayloadSize + 4));
-            if (expected != actual)
-            {
-                Fail(DecodeError.InvalidCrc, frameSize);
-                _buffer.RemoveRange(0, 2);
-                continue;
-            }
-            _buffer.RemoveRange(0, frameSize);
-            var messageClass = bytes[3];
-            var extended = (messageClass & 0x80) != 0;
-            if (extended)
-            {
-                if (wirePayloadSize < 5)
-                {
-                    DecodeFailed?.Invoke(this, new(DecodeError.InvalidExtendedFrame, bytes));
-                    continue;
-                }
-                var transferId = (byte)(bytes[6] & 0x0f);
-                var page = BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(7));
-                var pages = BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(9));
-                if (pages == 0 || page >= pages)
-                {
-                    DecodeFailed?.Invoke(this, new(DecodeError.InvalidExtendedFrame, bytes));
-                    continue;
-                }
-                frame = new(
-                    (byte)(messageClass & 0x7f),
-                    bytes[2],
-                    bytes.AsMemory(11, wirePayloadSize - 5),
-                    true,
-                    transferId,
-                    page,
-                    pages
-                );
-            }
-            else
-                frame = new(
-                    messageClass,
-                    bytes[2],
-                    bytes.AsMemory(6, wirePayloadSize),
-                    false,
-                    0,
-                    0,
-                    0
-                );
-            return true;
+            Buffer.BlockCopy(_buffer, _start, _buffer, 0, live);
         }
+        else
+        {
+            var capacity = Math.Max(_buffer.Length, InitialCapacity);
+            while (capacity < live + count)
+                capacity *= 2;
+            var grown = new byte[capacity];
+            Buffer.BlockCopy(_buffer, _start, grown, 0, live);
+            _buffer = grown;
+        }
+        _start = 0;
+        _end = live;
     }
 
-    private SbgMessage? ProcessExtended(Frame frame)
+    /// <summary>Consumes one frame or noise run. Returns false once more bytes are needed.</summary>
+    private bool TryTakeFrame(out SbgMessage? message)
     {
-        if (frame.PageIndex == 0)
-            _transfer = new(frame.MessageClass, frame.MessageId, frame.TransferId, frame.PageCount);
-        if (_transfer is null || !_transfer.Matches(frame) || frame.PageIndex != _transfer.NextPage)
+        message = null;
+        var live = _buffer.AsSpan(_start, _end - _start);
+        var sync = live.IndexOf(SyncBytes);
+        if (sync < 0)
         {
-            DecodeFailed?.Invoke(this, new(DecodeError.ExtendedFrameOutOfSequence, frame.Payload));
-            _transfer = null;
-            return null;
+            // A trailing lone Sync1 may be the first half of a split sync pair.
+            _start = !live.IsEmpty && live[^1] == SbgFrameCodec.Sync1 ? _end - 1 : _end;
+            return false;
         }
-        _transfer.Payload.AddRange(frame.Payload.ToArray());
-        _transfer.NextPage++;
+        live = live[sync..];
+        _start += sync;
+        if (live.Length < HeaderSize)
+            return false;
+        var wirePayloadSize = live[4] | (live[5] << 8);
+        if (wirePayloadSize > SbgFrameCodec.MaximumPayloadSize)
+        {
+            Fail(DecodeError.InvalidFrame, live[..HeaderSize]);
+            return true;
+        }
+        var frameSize = wirePayloadSize + FrameOverhead;
+        if (live.Length < frameSize)
+            return false;
+        var frame = live[..frameSize];
+        if (frame[^1] != SbgFrameCodec.Etx)
+        {
+            Fail(DecodeError.InvalidFrame, frame);
+            return true;
+        }
+        var expected = BinaryPrimitives.ReadUInt16LittleEndian(frame[(frameSize - 3)..]);
+        if (expected != Crc16.Compute(frame.Slice(2, wirePayloadSize + 4)))
+        {
+            Fail(DecodeError.InvalidCrc, frame);
+            return true;
+        }
+        var messageClass = frame[3];
+        if ((messageClass & 0x80) == 0)
+            message = new(
+                messageClass,
+                frame[2],
+                frame.Slice(HeaderSize, wirePayloadSize).ToArray()
+            );
+        else
+            message = TakeExtended(frame, wirePayloadSize);
+        _start += frameSize;
+        return true;
+    }
+
+    /// <summary>Handles a CRC-valid extended frame. The caller advances past it.</summary>
+    private SbgMessage? TakeExtended(ReadOnlySpan<byte> frame, int wirePayloadSize)
+    {
+        if (wirePayloadSize < 5)
+            return FailExtended(DecodeError.InvalidExtendedFrame, frame);
+        var transferId = (byte)(frame[6] & 0x0f);
+        var page = BinaryPrimitives.ReadUInt16LittleEndian(frame[7..]);
+        var pages = BinaryPrimitives.ReadUInt16LittleEndian(frame[9..]);
+        if (pages == 0 || page >= pages)
+            return FailExtended(DecodeError.InvalidExtendedFrame, frame);
+        var messageClass = (byte)(frame[3] & 0x7f);
+        var messageId = frame[2];
+        var payload = frame.Slice(11, wirePayloadSize - 5);
+        if (page == 0)
+            _transfer = new(messageClass, messageId, transferId, pages);
+        if (
+            _transfer is null
+            || !_transfer.Matches(messageClass, messageId, transferId, pages)
+            || page != _transfer.NextPage
+        )
+        {
+            _transfer = null;
+            return FailExtended(DecodeError.ExtendedFrameOutOfSequence, payload);
+        }
+        _transfer.Append(payload);
         if (_transfer.NextPage != _transfer.PageCount)
             return null;
-        var message = new SbgMessage(
-            _transfer.MessageClass,
-            _transfer.MessageId,
-            _transfer.Payload.ToArray()
-        );
+        var message = new SbgMessage(messageClass, messageId, _transfer.TakePayload());
         _transfer = null;
         return message;
     }
 
-    private int FindSync()
+    private SbgMessage? FailExtended(DecodeError error, ReadOnlySpan<byte> candidate)
     {
-        for (var i = 0; i + 1 < _buffer.Count; i++)
-            if (_buffer[i] == SbgFrameCodec.Sync1 && _buffer[i + 1] == SbgFrameCodec.Sync2)
-                return i;
-        return -1;
+        if (DecodeFailed is { } handler)
+            handler(this, new(error, candidate.ToArray()));
+        return null;
     }
 
-    private void Fail(DecodeError error, int length) =>
-        DecodeFailed?.Invoke(this, new(error, _buffer.GetRange(0, length).ToArray()));
-
-    private readonly record struct Frame(
-        byte MessageClass,
-        byte MessageId,
-        ReadOnlyMemory<byte> Payload,
-        bool IsExtended,
-        byte TransferId,
-        ushort PageIndex,
-        ushort PageCount
-    );
+    /// <summary>Reports a failed candidate at the front of the buffer and skips its sync bytes.</summary>
+    private void Fail(DecodeError error, ReadOnlySpan<byte> candidate)
+    {
+        var handler = DecodeFailed;
+        var args = handler is null ? null : new DecodeErrorEventArgs(error, candidate.ToArray());
+        _start += 2;
+        handler?.Invoke(this, args!);
+    }
 
     private sealed class LargeTransfer(
         byte messageClass,
@@ -167,17 +168,29 @@ public sealed class SbgStreamDecoder
         ushort pageCount
     )
     {
-        public byte MessageClass { get; } = messageClass;
-        public byte MessageId { get; } = messageId;
-        public byte TransferId { get; } = transferId;
-        public ushort PageCount { get; } = pageCount;
-        public ushort NextPage { get; set; }
-        public List<byte> Payload { get; } = [];
+        private byte[] _data = [];
+        private int _length;
 
-        public bool Matches(Frame frame) =>
-            MessageClass == frame.MessageClass
-            && MessageId == frame.MessageId
-            && TransferId == frame.TransferId
-            && PageCount == frame.PageCount;
+        public ushort PageCount { get; } = pageCount;
+        public ushort NextPage { get; private set; }
+
+        public bool Matches(byte messageClass1, byte messageId1, byte transferId1, ushort pages) =>
+            messageClass == messageClass1
+            && messageId == messageId1
+            && transferId == transferId1
+            && PageCount == pages;
+
+        // Grows by doubling. The page count is attacker-controlled, so it never sizes the array.
+        public void Append(ReadOnlySpan<byte> page)
+        {
+            if (_data.Length - _length < page.Length)
+                Array.Resize(ref _data, Math.Max(_data.Length * 2, _length + page.Length));
+            page.CopyTo(_data.AsSpan(_length));
+            _length += page.Length;
+            NextPage++;
+        }
+
+        public byte[] TakePayload() =>
+            _length == _data.Length ? _data : _data.AsSpan(0, _length).ToArray();
     }
 }
