@@ -1,3 +1,5 @@
+using System.Numerics;
+
 namespace SbgECom.BinaryMessages;
 
 public interface IBinaryMessage
@@ -32,25 +34,25 @@ public sealed record StatusLog(
 public sealed record ImuLog(
     uint TimeStamp,
     ushort Status,
-    float[] Accelerometers,
-    float[] Gyroscopes,
+    Vector3 Accelerometers,
+    Vector3 Gyroscopes,
     float Temperature,
-    float[] DeltaVelocity,
-    float[] DeltaAngle
+    Vector3 DeltaVelocity,
+    Vector3 DeltaAngle
 ) : BinaryMessageModel, IBinaryLog;
 
 public sealed record ImuShortLog(
     uint TimeStamp,
     ushort Status,
     float Temperature,
-    int[] DeltaVelocity,
-    int[] DeltaAngle
+    Int32Vector3 DeltaVelocity,
+    Int32Vector3 DeltaAngle
 ) : BinaryMessageModel, IBinaryLog;
 
 public sealed record EkfEulerLog(
     uint TimeStamp,
-    float[] Euler,
-    float[] EulerStdDev,
+    Vector3 Euler,
+    Vector3 EulerStdDev,
     uint Status,
     float MagneticDeclination,
     float MagneticInclination
@@ -58,8 +60,8 @@ public sealed record EkfEulerLog(
 
 public sealed record EkfQuaternionLog(
     uint TimeStamp,
-    float[] Quaternion,
-    float[] EulerStdDev,
+    Quaternion Quaternion,
+    Vector3 EulerStdDev,
     uint Status,
     float MagneticDeclination,
     float MagneticInclination
@@ -67,26 +69,26 @@ public sealed record EkfQuaternionLog(
 
 public sealed record EkfNavigationLog(
     uint TimeStamp,
-    float[] Velocity,
-    float[] VelocityStdDev,
-    double[] Position,
+    Vector3 Velocity,
+    Vector3 VelocityStdDev,
+    GeoPosition Position,
     float Undulation,
-    float[] PositionStdDev,
+    Vector3 PositionStdDev,
     uint Status
 ) : BinaryMessageModel, IBinaryLog;
 
 public sealed record VectorAccuracyLog(
     uint TimeStamp,
     uint Status,
-    float[] Vector,
-    float[] StandardDeviation
+    Vector3 Vector,
+    Vector3 StandardDeviation
 ) : BinaryMessageModel, IBinaryLog;
 
 public sealed record AidingVectorLog(
     uint TimeStamp,
     ushort Status,
-    float[] Vector,
-    float[] StandardDeviation
+    Vector3 Vector,
+    Vector3 StandardDeviation
 ) : BinaryMessageModel, IBinaryLog;
 
 public sealed record DepthLog(uint TimeStamp, ushort Status, float Pressure, float Depth)
@@ -96,8 +98,8 @@ public sealed record DepthLog(uint TimeStamp, ushort Status, float Pressure, flo
 public sealed record DvlLog(
     uint TimeStamp,
     ushort Status,
-    float[] Velocity,
-    float[] VelocityQuality
+    Vector3 Velocity,
+    Vector3 VelocityQuality
 ) : BinaryMessageModel, IBinaryLog;
 
 public sealed record EventLog(
@@ -112,8 +114,8 @@ public sealed record EventLog(
 public sealed record MagLog(
     uint TimeStamp,
     ushort Status,
-    short[] Magnetometers,
-    short[] Accelerometers,
+    Int16Vector3 Magnetometers,
+    Int16Vector3 Accelerometers,
     ushort Rejection
 ) : BinaryMessageModel, IBinaryLog;
 
@@ -177,8 +179,8 @@ public static class BinaryLogParser
             BinaryLog.Mag => new MagLog(
                 r.UInt32(),
                 r.UInt16(),
-                [r.Int16(), r.Int16(), r.Int16()],
-                [r.Int16(), r.Int16(), r.Int16()],
+                r.Int16Vector3(),
+                r.Int16Vector3(),
                 r.UInt16()
             ),
             BinaryLog.OdometerVelocity => new OdometerLog(r.UInt32(), r.UInt16(), r.Float32()),
@@ -221,13 +223,7 @@ public static class BinaryLogParser
         );
 
     private static ImuShortLog ImuShort(ref BinaryMessageReader r) =>
-        new(
-            r.UInt32(),
-            r.UInt16(),
-            r.Float32(),
-            [r.Int32(), r.Int32(), r.Int32()],
-            [r.Int32(), r.Int32(), r.Int32()]
-        );
+        new(r.UInt32(), r.UInt16(), r.Float32(), r.Int32Vector3(), r.Int32Vector3());
 
     private static EkfEulerLog Euler(ref BinaryMessageReader r)
     {
@@ -245,7 +241,7 @@ public static class BinaryLogParser
     private static EkfQuaternionLog Quaternion(ref BinaryMessageReader r)
     {
         var time = r.UInt32();
-        var q = new[] { r.Float32(), r.Float32(), r.Float32(), r.Float32() };
+        var q = r.Quaternion();
         var std = r.Vector3();
         var status = r.UInt32();
         return new(
@@ -263,7 +259,7 @@ public static class BinaryLogParser
             r.UInt32(),
             r.Vector3(),
             r.Vector3(),
-            [r.Float64(), r.Float64(), r.Float64()],
+            r.GeoPosition(),
             r.Float32(),
             r.Vector3(),
             r.UInt32()

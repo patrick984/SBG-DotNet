@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Globalization;
+using System.Numerics;
 using System.Text;
 using SbgECom.Protocol;
 
@@ -359,8 +360,9 @@ internal static class MessageFields
                 sink.Scalar("TimeStamp", NoIndex, value.TimeStamp, "µs");
                 Vector(ref sink, "Velocity", value.Velocity, "m/s");
                 Vector(ref sink, "VelocityStdDev", value.VelocityStdDev, "m/s");
-                for (var index = 0; index < value.Position.Length; index++)
-                    sink.Scalar("Position", index, value.Position[index], index < 2 ? "deg" : "m");
+                sink.Scalar("Position", 0, value.Position.Latitude, "deg");
+                sink.Scalar("Position", 1, value.Position.Longitude, "deg");
+                sink.Scalar("Position", 2, value.Position.Altitude, "m");
                 sink.Scalar("Undulation", NoIndex, value.Undulation, "m");
                 Vector(ref sink, "PositionStdDev", value.PositionStdDev, "m");
                 sink.Status("Status", value.Status);
@@ -450,24 +452,37 @@ internal static class MessageFields
             _ => throw new ArgumentException("Unsupported binary message type.", nameof(message)),
         };
 
-    private static void Vector<TSink>(ref TSink sink, string name, float[] values, string unit = "")
+    private static void Vector<TSink>(ref TSink sink, string name, Vector3 value, string unit)
         where TSink : struct, IFieldSink
     {
-        for (var index = 0; index < values.Length; index++)
-            sink.Scalar(name, index, values[index], unit);
+        sink.Scalar(name, 0, value.X, unit);
+        sink.Scalar(name, 1, value.Y, unit);
+        sink.Scalar(name, 2, value.Z, unit);
     }
 
-    private static void Vector<TSink>(ref TSink sink, string name, int[] values, string unit)
+    private static void Vector<TSink>(ref TSink sink, string name, Int32Vector3 value, string unit)
         where TSink : struct, IFieldSink
     {
-        for (var index = 0; index < values.Length; index++)
-            sink.Scalar(name, index, values[index], unit);
+        sink.Scalar(name, 0, value.X, unit);
+        sink.Scalar(name, 1, value.Y, unit);
+        sink.Scalar(name, 2, value.Z, unit);
     }
 
-    private static void Vector<TSink>(ref TSink sink, string name, short[] values, string unit)
+    private static void Vector<TSink>(ref TSink sink, string name, Int16Vector3 value, string unit)
         where TSink : struct, IFieldSink
     {
-        for (var index = 0; index < values.Length; index++)
-            sink.Scalar(name, index, values[index], unit);
+        sink.Scalar(name, 0, value.X, unit);
+        sink.Scalar(name, 1, value.Y, unit);
+        sink.Scalar(name, 2, value.Z, unit);
+    }
+
+    /// <summary>Wire order is W, X, Y, Z.</summary>
+    private static void Vector<TSink>(ref TSink sink, string name, Quaternion value)
+        where TSink : struct, IFieldSink
+    {
+        sink.Scalar(name, 0, value.W, "");
+        sink.Scalar(name, 1, value.X, "");
+        sink.Scalar(name, 2, value.Y, "");
+        sink.Scalar(name, 3, value.Z, "");
     }
 }

@@ -18,7 +18,7 @@ foreach (var message in decoder.Append(bytesReadFromYourTransport))
 {
     object log = BinaryLogParser.Parse(message.MessageClass, message.MessageId, message.Payload.Span);
     if (log is EkfNavigationLog nav)
-        Console.WriteLine($"{nav.Position[0]}, {nav.Position[1]}");
+        Console.WriteLine($"{nav.Position.Latitude}, {nav.Position.Longitude}");
 }
 
 byte[] request = SbgFrameCodec.Encode(messageClass: 0x10, messageId: 0x01, payload);
@@ -51,6 +51,46 @@ extended payload behavior in C#—without xUnit, NuGet test packages, P/Invoke, 
 
 The C# project itself has no `PackageReference` entries. Upstream C source is included only as a test
 reference and remains under its MIT license.
+
+## API change: value-type vectors (December 2026)
+
+Array fields of the parsed log records are now value types. Parsing a message no longer allocates
+one array per vector, and records compare by value. The wire format and the text and CSV output are
+unchanged.
+
+| Record | Field | Old type | New type | Migrate |
+| --- | --- | --- | --- | --- |
+| `ImuLog` | `Accelerometers`, `Gyroscopes`, `DeltaVelocity`, `DeltaAngle` | `float[]` | `System.Numerics.Vector3` | `x[0]`, `x[1]`, `x[2]` become `x.X`, `x.Y`, `x.Z` |
+| `ImuShortLog` | `DeltaVelocity`, `DeltaAngle` | `int[]` | `Int32Vector3` | same as above |
+| `EkfEulerLog` | `Euler`, `EulerStdDev` | `float[]` | `Vector3` | `Euler[0]` to `Euler.X` (roll), `.Y` (pitch), `.Z` (yaw) |
+| `EkfQuaternionLog` | `Quaternion` | `float[]` | `System.Numerics.Quaternion` | see the mapping below |
+| `EkfQuaternionLog` | `EulerStdDev` | `float[]` | `Vector3` | `EulerStdDev[0]` to `EulerStdDev.X` |
+| `EkfNavigationLog` | `Velocity`, `VelocityStdDev`, `PositionStdDev` | `float[]` | `Vector3` | `Velocity[0]` to `Velocity.X` (north), `.Y` (east), `.Z` (down) |
+| `EkfNavigationLog` | `Position` | `double[]` | `GeoPosition` | `Position[0]`, `[1]`, `[2]` become `Position.Latitude`, `.Longitude`, `.Altitude` |
+| `VectorAccuracyLog`, `AidingVectorLog` | `Vector`, `StandardDeviation` | `float[]` | `Vector3` | `Vector[0]` to `Vector.X` |
+| `DvlLog` | `Velocity`, `VelocityQuality` | `float[]` | `Vector3` | `Velocity[0]` to `Velocity.X` |
+| `MagLog` | `Magnetometers`, `Accelerometers` | `short[]` | `Int16Vector3` | `Magnetometers[0]` to `Magnetometers.X` |
+| `BinaryMessageReader` | `Vector3()` | `float[]` | `System.Numerics.Vector3` | index with `.X`, `.Y`, `.Z` |
+
+`Int32Vector3`, `Int16Vector3` and `GeoPosition` are `readonly record struct` types in
+`SbgECom.BinaryMessages`. `GeoPosition` holds latitude and longitude in degrees and altitude above
+mean sea level in meters. `BinaryMessageReader` gains `Int32Vector3()`, `Int16Vector3()`,
+`GeoPosition()` and `Quaternion()`. `RawDataLog.Data` and `SessionInfoLog.Data` stay `byte[]`.
+
+The sensor sends a quaternion in W, X, Y, Z order. `System.Numerics.Quaternion` is constructed as
+(X, Y, Z, W), so the old indices map as follows. The text and CSV output still lists the elements in
+wire order.
+
+| Old | New |
+| --- | --- |
+| `Quaternion[0]` | `Quaternion.W` |
+| `Quaternion[1]` | `Quaternion.X` |
+| `Quaternion[2]` | `Quaternion.Y` |
+| `Quaternion[3]` | `Quaternion.Z` |
+
+Two logs parsed from the same payload now compare equal with `==` and `Equals`, and have the same
+hash code. Before, record equality compared the arrays by reference, so identical logs were unequal.
+`byte[]` fields still compare by reference.
 
 ## Native AOT
 
