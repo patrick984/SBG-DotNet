@@ -52,7 +52,7 @@ extended payload behavior in C#—without xUnit, NuGet test packages, P/Invoke, 
 The C# project itself has no `PackageReference` entries. Upstream C source is included only as a test
 reference and remains under its MIT license.
 
-## Changes in 2.0
+## API change: value-type vectors (December 2026)
 
 Array fields of the parsed log records are now value types. Parsing a message no longer allocates
 one array per vector, and records compare by value. The wire format and the text and CSV output are
