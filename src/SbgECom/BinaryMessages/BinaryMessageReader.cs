@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Numerics;
 using System.Text;
 
 namespace SbgECom.BinaryMessages;
@@ -33,7 +34,23 @@ public ref struct BinaryMessageReader(ReadOnlySpan<byte> payload)
 
     public string Utf8(int count) => Encoding.UTF8.GetString(Take(count)).TrimEnd('\0');
 
-    public float[] Vector3() => [Float32(), Float32(), Float32()];
+    public Vector3 Vector3() => new(Float32(), Float32(), Float32());
+
+    public Int32Vector3 Int32Vector3() => new(Int32(), Int32(), Int32());
+
+    public Int16Vector3 Int16Vector3() => new(Int16(), Int16(), Int16());
+
+    public GeoPosition GeoPosition() => new(Float64(), Float64(), Float64());
+
+    /// <summary>Reads a quaternion stored in W, X, Y, Z order.</summary>
+    public Quaternion Quaternion()
+    {
+        var w = Float32();
+        var x = Float32();
+        var y = Float32();
+        var z = Float32();
+        return new Quaternion(x: x, y: y, z: z, w: w);
+    }
 
     public void EnsureFullyConsumed()
     {

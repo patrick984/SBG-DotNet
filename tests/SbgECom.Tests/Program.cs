@@ -388,6 +388,8 @@ var tests = new (string Name, Action Test)[]
     ("human-readable messages", HumanReadable),
     ("CSV serialization", CsvSerialization),
     ("every message type text and CSV", EveryMessageType),
+    ("identical payloads parse to equal records", RecordEquality),
+    ("quaternion keeps W,X,Y,Z wire order", QuaternionOrder),
     ("decoder error sequence", DecoderErrorSequence),
     ("extended reassembly across chunk boundaries", ExtendedChunking),
     ("DecodeFailed handler may reset the decoder", HandlerReset),
@@ -444,7 +446,7 @@ void ImuParity()
         );
     var log = (ImuLog)BinaryLogParser.Parse(0, (byte)BinaryLog.ImuData, p);
     var actual =
-        $"{log.TimeStamp},{log.Status},{log.Accelerometers[0]:G9},{log.Temperature:G9},{log.DeltaAngle[2]:G9}";
+        $"{log.TimeStamp},{log.Status},{log.Accelerometers.X:G9},{log.Temperature:G9},{log.DeltaAngle.Z:G9}";
     Equal(C(oracle, "imu", Hex(p)), actual);
 }
 void FragmentedStream()
@@ -723,6 +725,41 @@ static (string Name, byte Class, byte Id, byte[] Payload)[] MessageCases() =>
         ("UnknownClass", 5, 9, Payload(new byte[] { 0xDE, 0xAD })),
         ("CommandClassDefinedId", 0x10, 3, Payload(new byte[] { 0x10 })),
     ];
+void RecordEquality()
+{
+    foreach (var name in new[] { "Imu", "EkfNavigation", "Mag", "ImuShort", "EkfQuaternion" })
+    {
+        var (_, cls, id, payload) = MessageCases().Single(c => c.Name == name);
+        var first = BinaryLogParser.Parse(cls, id, payload);
+        var second = BinaryLogParser.Parse(cls, id, payload);
+        if (!first.Equals(second))
+            throw new Exception($"{name} records parsed from the same payload are not equal");
+        Equal(first.GetHashCode(), second.GetHashCode());
+    }
+}
+void QuaternionOrder()
+{
+    var payload = Payload(1u, 0.1f, 0.2f, 0.3f, 0.4f, 0f, 0f, 0f, 0u);
+    var log = (EkfQuaternionLog)BinaryLogParser.Parse(0, (byte)BinaryLog.EkfQuaternion, payload);
+    Equal(0.1f, log.Quaternion.W);
+    Equal(0.2f, log.Quaternion.X);
+    Equal(0.3f, log.Quaternion.Y);
+    Equal(0.4f, log.Quaternion.Z);
+    var text = log.ToString();
+    if (
+        !text.Contains(
+            "Quaternion[0]=0.100000001, Quaternion[1]=0.200000003, Quaternion[2]=0.300000012, Quaternion[3]=0.400000006"
+        )
+    )
+        throw new Exception(text);
+    var csv = CsvLines(
+        CsvMessageSerializer.Serialize([new SbgMessage(0, (byte)BinaryLog.EkfQuaternion, payload)])
+    );
+    Equal(
+        "1,EkfQuaternion (7),0.100000001,|1,EkfQuaternion (7),0.200000003,|1,EkfQuaternion (7),0.300000012,|1,EkfQuaternion (7),0.400000006,",
+        string.Join("|", csv.Skip(1).Take(4))
+    );
+}
 static string Lit(string s) =>
     "\""
     + s.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\n", "\\n").Replace("\r", "\\r")
