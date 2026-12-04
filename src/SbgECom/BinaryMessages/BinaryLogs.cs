@@ -241,7 +241,7 @@ public static class BinaryLogParser
         return new(time, euler, std, status, declination, inclination);
     }
 
-    /// <summary>Declination and inclination were added together in sbgECom 5.0: both are present or neither is.</summary>
+    /// <summary>Like upstream, reads declination and inclination only as a pair: both when 8 bytes remain, otherwise NaN for both.</summary>
     private static (float Declination, float Inclination) MagneticField(
         ref BinaryMessageReader r
     ) => r.Remaining >= 8 ? (r.Float32(), r.Float32()) : (float.NaN, float.NaN);
